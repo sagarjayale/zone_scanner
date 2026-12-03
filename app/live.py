@@ -85,6 +85,27 @@ def watch_rows(db: Session) -> list:
     return db.execute(q).all()
 
 
+def plan_scores(z, p) -> tuple[float | None, float]:
+    """The two scores of a setup: the HTF zone's (the mode's demand zone for a buy, supply zone for a sell, saved
+    with the plan) and the LTF one (the trade score of the entry zone)."""
+    ctx = (p.context or {}) if p is not None else {}
+    ltf = float(ctx.get("score") if ctx.get("score") is not None else (z.score or 0))
+    brief = ctx.get("htf_score")
+    if brief is None:
+        side = ctx.get("demand" if z.side == "demand" else "supply") or {}
+        brief = side.get("score")
+    return (float(brief) if brief is not None else None), ltf
+
+
+def score_floor_why(htf: float | None, ltf: float, min_htf: float, min_ltf: float) -> str | None:
+    """Why a setup is below the automatic scores, or None when it passes both."""
+    if ltf < min_ltf:
+        return f"LTF score {ltf:g} is below your auto LTF score {min_ltf:g}"
+    if min_htf and (htf is None or htf < min_htf):
+        return "no HTF zone score" if htf is None else f"HTF score {htf:g} is below your auto HTF score {min_htf:g}"
+    return None
+
+
 def check_prices(db: Session, prices: dict[str, float], now: datetime) -> list[dict]:
     """Compare live prices with every watched zone. Each alert fires once per zone:
     approaching (within approach_pct percent of the proximal line) and triggered (price reaches the proximal line).

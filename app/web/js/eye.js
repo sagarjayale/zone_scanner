@@ -3,7 +3,7 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const KEY = "zoneScanner.eye";
-  const DEFAULTS = { criteria: "approaching", side: "demand", kind: "standard", mode: "DAILY", score: "0", search: "" };
+  const DEFAULTS = { criteria: "approaching", side: "demand", kind: "standard", mode: "DAILY", score: "0", ltf: "0", search: "" };
   let prefs = loadPrefs(KEY, DEFAULTS);
   if (!EYE_MODES.includes(prefs.mode)) prefs.mode = "DAILY";
   let data = null;
@@ -36,12 +36,14 @@
   $("f-group").onchange = () => { saveGroup($("f-group").value); render(); };
   $("f-score").value = prefs.score;
   $("f-score").onchange = () => { prefs.score = $("f-score").value; savePrefs(KEY, prefs); render(); };
+  $("f-ltf").value = prefs.ltf || "0";
+  $("f-ltf").onchange = () => { prefs.ltf = $("f-ltf").value; savePrefs(KEY, prefs); render(); };
   $("f-search").value = prefs.search;
   $("f-search").oninput = () => { prefs.search = $("f-search").value; savePrefs(KEY, prefs); render(); };
   $("f-reset").onclick = () => {
     const modeChanged = prefs.mode !== DEFAULTS.mode;
     prefs = { ...DEFAULTS }; savePrefs(KEY, prefs);
-    $("f-score").value = prefs.score; $("f-search").value = ""; presses.forEach((p) => p()); pressMode();
+    $("f-score").value = prefs.score; $("f-ltf").value = prefs.ltf; $("f-search").value = ""; presses.forEach((p) => p()); pressMode();
     if (modeChanged) { data = null; loader.load(prefs.mode); }
     render();
   };
@@ -50,7 +52,8 @@
     const z = r[prefs.side];
     if (!z || !z.state) return null;
     if (prefs.criteria === "approaching" ? z.state !== "approaching" : !["in_zone", "reacting"].includes(z.state)) return null;
-    if (z.score < Number(prefs.score)) return null;
+    if (z.score < Number(prefs.score)) return null;                              // HTF: the zone on the card
+    if (Number(prefs.ltf || 0) && !(r.ltf_score != null && r.ltf_score >= Number(prefs.ltf))) return null;   // LTF: the mode's entry zone
     if (prefs.kind === "gtf" && r.signal !== (prefs.side === "demand" ? "BUY" : "SELL")) return null;
     const s = prefs.search.trim().toUpperCase();
     if (s && !r.symbol.toUpperCase().includes(s)) return null;
@@ -71,7 +74,7 @@
     const shown = [];
     for (const r of rows) { const z = wanted(r); if (z) shown.push([r, z]); }
     if (prefs.criteria === "approaching") shown.sort((a, b) => a[1].distance_pct - b[1].distance_pct);
-    cards.replaceChildren(...shown.map(([r, z]) => stockCard(r, prefs.mode, z, extraLine(r, z))));
+    cards.replaceChildren(...shown.map(([r, z]) => stockCard(r, prefs.mode, z, `${extraLine(r, z)} · ${scorePair(z.score, r.ltf_score)}`)));
     const crit = prefs.criteria === "approaching" ? "approaching" : "in or reacting from";
     $("s-line").textContent = `${shown.length} of ${rows.length} stocks ${crit} a ${label.toLowerCase()} ${prefs.side} zone` +
       (prefs.kind === "gtf" ? `, with a GTF ${prefs.side === "demand" ? "long" : "short"} signal` : "") + ". Click a stock to open its chart." + waitingText(data);

@@ -692,6 +692,8 @@ def _check_option_paper(values: dict) -> None:
               "opt_min_days": (0, 60, "Minimum days to expiry must be from 0 to 60."),
               "opt_max_premium_pct": (1, 100, "Max premium per trade must be from 1 to 100%."),
               "opt_auto_min_score": (0, 10, "Automatic score must be from 0 to 10."),
+              "opt_auto_min_htf": (0, 10, "Automatic HTF score must be from 0 (any) to 10."),
+              "paper_auto_min_htf": (0, 10, "Automatic HTF score must be from 0 (any) to 10."),
               "opt_premium_stop_pct": (0, 95, "Premium stop must be from 0 (off) to 95%."),
               "opt_fixed_lots": (1, 50, "Fixed lots must be a whole number from 1 to 50."),
               "opt_max_risk": (0, 1e8, "Max risk an order must be 0 (no limit) or more.")}
@@ -1044,7 +1046,7 @@ def paper_export(db: Session = Depends(get_db)):
 # ---------------------------------------------------------------- option paper
 OPT_SETTINGS = ("opt_paper_capital", "opt_paper_risk_pct", "opt_lot_mode", "opt_fixed_lots", "opt_max_risk", "opt_strike_rule",
                 "opt_mode_delta", "opt_days_rule", "opt_mode_min_days", "opt_min_days", "opt_max_premium_pct", "opt_auto",
-                "opt_auto_min_score", "opt_auto_closed", "opt_expiry_close", "opt_premium_stop_pct")
+                "opt_auto_min_score", "opt_auto_min_htf", "opt_auto_closed", "opt_expiry_close", "opt_premium_stop_pct")
 PREVIEW_LIMIT = 20          # plans in one preview request (the page asks a few at a time)
 
 
@@ -1057,6 +1059,7 @@ def option_paper_positions(db: Session = Depends(get_db)):
                       .order_by(OptionPaperTrade.id.desc()).limit(400)).all()
     th = optionpaper._th(db)
     views = [optionpaper.view(t, now, th) for t in rows]
+    _fill_option_htf(db, views)
     pending = [v for v in views if v["status"] == "pending"]
     opened = [v for v in views if v["status"] == "open"]
     closed = sorted([v for v in views if v["status"] in ("closed", "cancelled")], key=lambda v: v["exit_ts"] or v["created_at"] or now, reverse=True)[:200]
@@ -1071,8 +1074,9 @@ def option_paper_positions(db: Session = Depends(get_db)):
         if z.instrument_key not in has_options:          # only stocks with options are shown here
             continue
         keys.add(z.instrument_key)
+        htf_s, _ = live.plan_scores(z, p)
         signals.append({"plan_id": p.id, "zone_id": z.id, "instrument_key": z.instrument_key, "mode": p.mode, "timeframe": z.timeframe,
-                        "signal": "BUY" if z.side == "demand" else "SELL", "score": z.score, "entry_type": p.entry_type or "TYPE_1",
+                        "signal": "BUY" if z.side == "demand" else "SELL", "score": z.score, "htf_score": htf_s, "entry_type": p.entry_type or "TYPE_1",
                         "entry": p.entry, "stop": p.stop, "target": p.target, "pattern": z.label, "placed": (z.id, p.mode) in taken,
                         "price": live.state["prices"].get(z.instrument_key)})
     names = dict(db.execute(select(Instrument.instrument_key, Instrument.symbol).where(Instrument.instrument_key.in_(keys))).all()) if keys else {}
@@ -1102,6 +1106,34 @@ async def option_paper_previews(plan_ids: str = "", db: Session = Depends(get_db
     plans = [p for p in (db.get(TradePlan, i) for i in ids) if p is not None]
     got = await optionpaper.previews(db, client, plans, data_sync.now_ist(), live.state["prices"])
     return {str(k): v for k, v in got.items()}
+
+
+def _fill_option_htf(db: Session, views: list[dict]) -> None:
+    """Orders placed before the HTF score was saved with them: worked out from their plan."""
+    from types import SimpleNamespace
+    need = {v["plan_id"] for v in views if v.get("htf_score") is None and v.get("plan_id")}
+    if not need:
+        return
+    ctx = dict(db.execute(select(TradePlan.id, TradePlan.context).where(TradePlan.id.in_(need))).all())
+    for v in views:
+        if v.get("htf_score") is None and v.get("plan_id") in ctx:
+            v["htf_score"] = live.plan_scores(SimpleNamespace(side="demand" if v["signal"] == "BUY" else "supply", score=v.get("score")),
+                                              SimpleNamespace(context=ctx[v["plan_id"]]))[0]
+
+
+@app.get("/api/option-paper/{trade_id}/detail", tags=["option paper"])
+def option_paper_detail(trade_id: int, db: Session = Depends(get_db)):
+    """One option order or position for the chart popup: the trade, its zone (for the chart), its plan's mode and
+    scores, and the option's estimated premium at the stock's entry, stop and target."""
+    t = db.get(OptionPaperTrade, trade_id)
+    if t is None:
+        raise HTTPException(404, "No such option order or position.")
+    v = optionpaper.view(t, data_sync.now_ist(), optionpaper._th(db))
+    _fill_option_htf(db, [v])
+    z = db.get(Zone, t.zone_id) if t.zone_id else None
+    zone = None if z is None else {"timeframe": z.timeframe, "side": z.side, "pattern": z.pattern, "proximal": z.proximal, "distal": z.distal,
+                                   "created_ts": z.created_ts, "base_start_ts": getattr(z, "base_start_ts", None), "status": z.status}
+    return {"trade": v, "zone": zone, "price": live.state["prices"].get(t.underlying_key), "premium": live.state["prices"].get(t.option_key)}
 
 
 @app.post("/api/option-paper/place", tags=["option paper"])
@@ -1507,18 +1539,23 @@ def paper_positions(db: Session = Depends(get_db)):
 
 
 def _order_info(db: Session, order_ids: set) -> dict[int, dict]:
-    """For each paper order: the mode of its plan, when the order was placed and when the plan's signal came."""
+    """For each paper order: the mode of its plan, when the order was placed, when the plan's signal came, and the
+    setup's two scores (HTF zone and LTF trade score)."""
+    from types import SimpleNamespace
     order_ids = {i for i in order_ids if i}
     if not order_ids:
         return {}
-    orders = db.execute(select(PaperOrder.id, PaperOrder.plan_id, PaperOrder.created_at, PaperOrder.entry_type)
+    orders = db.execute(select(PaperOrder.id, PaperOrder.plan_id, PaperOrder.created_at, PaperOrder.entry_type, PaperOrder.side, PaperOrder.zone_id)
                         .where(PaperOrder.id.in_(order_ids))).all()
-    plans = {pid: (mode, ts) for pid, mode, ts in db.execute(select(TradePlan.id, TradePlan.mode, TradePlan.created_ts)
-                                                              .where(TradePlan.id.in_({o[1] for o in orders}))).all()}
+    plans = {pid: (mode, ts, ctx) for pid, mode, ts, ctx in db.execute(select(TradePlan.id, TradePlan.mode, TradePlan.created_ts, TradePlan.context)
+                                                                        .where(TradePlan.id.in_({o[1] for o in orders}))).all()}
+    zscore = dict(db.execute(select(Zone.id, Zone.score).where(Zone.id.in_({o[5] for o in orders if o[5]}))).all())
     out = {}
-    for oid, pid, placed, etype in orders:
-        mode, signal = plans.get(pid, (None, None))
-        out[oid] = {"mode": mode, "placed_at": placed, "signal_ts": signal, "entry_type": etype or "TYPE_1"}
+    for oid, pid, placed, etype, side, zid in orders:
+        mode, signal, ctx = plans.get(pid, (None, None, None))
+        htf, ltf = live.plan_scores(SimpleNamespace(side=side, score=zscore.get(zid)), SimpleNamespace(context=ctx)) if ctx or zid in zscore else (None, None)
+        out[oid] = {"mode": mode, "placed_at": placed, "signal_ts": signal, "entry_type": etype or "TYPE_1",
+                    "htf_score": htf, "ltf_score": ltf}
     return out
 
 
@@ -1527,6 +1564,7 @@ def _add_times(t: dict, info: dict, th: dict) -> None:
     and for a closed trade the NSE charges of the round trip (the profit or loss shown is before them)."""
     t["mode"], t["signal_ts"], t["placed_at"] = info.get("mode"), info.get("signal_ts"), info.get("placed_at")
     t["entry_type"] = info.get("entry_type")
+    t["htf_score"], t["ltf_score"] = info.get("htf_score"), info.get("ltf_score")
     fill, placed, exit_ = t.get("fill_ts"), info.get("placed_at"), t.get("exit_ts")
     t["waited_s"] = (fill - placed).total_seconds() if fill and placed and fill >= placed else None
     end = exit_ or data_sync.now_ist()

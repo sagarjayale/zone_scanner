@@ -25,6 +25,8 @@
   $("f-measure").onchange = () => { prefs.measure = $("f-measure").value; savePrefs(KEY, prefs); render(); };
   buildGroupSelect($("f-group"));
   $("f-group").onchange = () => { saveGroup($("f-group").value); render(); };
+  const SCORES = "zoneScanner.premium.scores";
+  htfLtfSelects($("f-scores"), SCORES, () => render());
 
   // the zone to show on a card: the side asked for, else the one nearer the price
   function zoneOf(r) {
@@ -60,7 +62,11 @@
       line = `${shown.length} of ${measured.length} stocks: the ${prefs.pick === "low_vol" ? "lowest" : "highest"} third by ${by}`;
       if (prefs.measure === "iv" && measured.length < rows.length) line += ` (${rows.length - measured.length} without options or with too few stored days are left out)`;
     }
-    cards.replaceChildren(...shown.map(([r, z, extra]) => stockCard(r, prefs.mode, z, extra)));
+    const f = htfLtfValues(SCORES);
+    const before = shown.length;
+    shown = shown.filter(([r, z]) => passesHtfLtf(z ? z.score : null, r.ltf_score, f));
+    if (shown.length < before) line += ` (${before - shown.length} hidden by the score filters)`;
+    cards.replaceChildren(...shown.map(([r, z, extra]) => stockCard(r, prefs.mode, z, `${extra} · ${scorePair(z ? z.score : null, r.ltf_score)}`)));
     if (!shown.length) cards.append(el("p", { class: "lede" }, "No stock matches right now."));
     $("s-line").textContent = line + ". Click a stock to open its chart." + waitingText(data);
     $("help").textContent = prefs.pick === "reacting"

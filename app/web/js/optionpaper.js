@@ -53,6 +53,12 @@ const PICK_KEY = "zoneScanner.optionNear";
 let pick = (() => { try { return localStorage.getItem(PICK_KEY) || "all"; } catch (e) { return "all"; } })();
 const asOrder = (o) => ({ entry: o.entry, stop: o.stop, side: o.signal === "BUY" ? "demand" : "supply" });
 
+// HTF / LTF score filter, remembered in this browser. For option trades "score" is the LTF score.
+const SCORES_KEY = "zoneScanner.optionpaper.scores";
+const keepRow = (x) => passesHtfLtf(x.htf_score, x.score, htfLtfValues(SCORES_KEY));
+const scoreSub = (x) => el("span", { class: "sub" }, scorePair(x.htf_score, x.score));
+const chartBtn = (x) => rowBtn("Chart", () => showView(x.id));
+
 function rowBtn(label, fn, cls = "btn") { return el("button", { class: cls, onclick: fn }, label); }
 
 // "18.00" with "last close" under it when the market is closed
@@ -62,7 +68,7 @@ function premCell(x) {
     data.market_open ? "" : el("span", { class: "sub" }, "last close"));
 }
 const est = (v, level, word) => el("td", { class: "num" }, v == null ? "—" : fmtPrice(v), level == null ? "" : el("span", { class: "sub" }, `${word} ${fmtPrice(level)}`));
-const optCell = (x) => el("td", {}, el("strong", {}, x.option_label), el("span", { class: "sub" }, `${x.signal} · ${tfOf(x)}`));
+const optCell = (x) => el("td", {}, el("strong", {}, x.option_label), el("span", { class: "sub" }, `${x.signal} · ${tfOf(x)}`), scoreSub(x));
 const strikeCell = (x) => el("td", { class: "num" }, el("strong", {}, fmtPrice(x.strike)), el("span", { class: "sub" }, x.option_type || ""));
 
 function render() {
@@ -70,7 +76,7 @@ function render() {
   figures();
   const open = $("open"); open.replaceChildren();
   if (!data.open.length) open.append(el("tr", {}, el("td", { colspan: "11" }, "No open option positions.")));
-  for (const t of data.open) {
+  for (const t of data.open.filter(keepRow)) {
     const p = premOf(t), sp = spotOf(t), pnl = p == null ? null : (p - t.fill_premium) * t.quantity;
     const chg = p == null ? null : 100 * (p - t.fill_premium) / t.fill_premium;
     const r = pnl != null && t.risk_amount ? pnl / t.risk_amount : null;
@@ -78,7 +84,7 @@ function render() {
     const cls = [tc.tv.locked ? "pos-locked" : "", tc.tv.nearStop ? "near-stop" : ""].filter(Boolean).join(" ");
     open.append(el("tr", { class: cls },
       el("td", {}, el("strong", {}, t.option_label), el("span", { class: "sub" }, `${t.signal} · ${tfOf(t)}`),
-        tc.tv.nearStop ? el("span", { class: "near-stop-label" }, "near the stop") : ""),
+        scoreSub(t), tc.tv.nearStop ? el("span", { class: "near-stop-label" }, "near the stop") : ""),
       strikeCell(t),
       el("td", { class: "when" }, el("strong", {}, fmtPrice(t.fill_premium)), el("span", { class: "sub" }, `${stamp(t.fill_ts)}, stock ${fmtPrice(t.fill_spot)}`)),
       el("td", { class: "num" }, p == null ? "no price" : el("strong", {}, fmtPrice(p)),
@@ -91,12 +97,13 @@ function render() {
       el("td", { class: "num" }, `${sp == null ? "" : fmtPrice(sp)} / ${fmtPrice(t.stop)}${t.stop !== t.first_stop ? " 🔒" : ""} / ${fmtPrice(t.target)}`),
       tc.cell,
       el("td", {}, durationText(t.open_s), el("span", { class: "sub" }, `${t.lots} × ${t.lot_size}`)),
-      el("td", {}, rowBtn("Close now", () => act("Position closed at the option's last price.", () => post(`/api/option-paper/${t.id}/close`))))));
+      el("td", {}, el("div", { class: "rowbtns" }, chartBtn(t), rowBtn("Close now", () => act("Position closed at the option's last price.", () => post(`/api/option-paper/${t.id}/close`)))))));
   }
+  filteredNote(open, 11);
   renderPending();
   const sig = $("signals"); sig.replaceChildren();
   if (!data.signals.length) sig.append(el("tr", {}, el("td", { colspan: "10" }, "No signal on a stock with options right now. Signals appear after a scan finds a fresh zone the curve and trend allow; stocks without options are not shown here.")));
-  for (const s of data.signals) {
+  for (const s of data.signals.filter(keepRow)) {
     const v = previews[s.plan_id];
     const btn = s.placed ? el("span", { class: "sub" }, "order placed") : rowBtn("Place option order", async (ev) => {
       ev.target.disabled = true;
@@ -115,16 +122,17 @@ function render() {
          el("td", { class: "num" }, v.skipped ? el("span", { class: "sub loss" }, `0 · ${v.skipped.split(": ").slice(1).join(": ")}`) : `${v.lots} × ${v.lot}`,
            v.cost ? el("span", { class: "sub" }, `≈ ₹${money(v.cost)}, risk ₹${money(v.risk)}`) : "")];
     sig.append(el("tr", {}, el("td", {}, el("strong", {}, s.symbol), el("span", { class: "sub" }, tfOf(s))), el("td", {}, sigTag(s.signal)),
-      el("td", { class: "num" }, String(s.score ?? "")),
+      el("td", { class: "num" }, el("strong", {}, `HTF ${s.htf_score ?? "–"}`), el("span", { class: "sub" }, `LTF ${s.score ?? "–"}`)),
       el("td", { class: "num" }, `${fmtPrice(s.entry)} / ${fmtPrice(s.stop)} / ${fmtPrice(s.target)}`,
         el("span", { class: "sub" }, `now ${fmtPrice(prices[s.instrument_key] ?? s.price)} · ${ENTRY_TEXT[s.entry_type] || ""}`)),
       ...optionCells, el("td", {}, btn)));
   }
+  filteredNote(sig, 10);
   const closed = $("closed"); closed.replaceChildren();
   if (!data.closed.length) closed.append(el("tr", {}, el("td", { colspan: "12" }, "No closed option trades yet.")));
-  for (const t of data.closed) {
+  for (const t of data.closed.filter(keepRow)) {
     if (t.status === "cancelled") {
-      closed.append(el("tr", { class: "cancelled" }, optCell(t), strikeCell(t), el("td", { colspan: "10" }, `Cancelled ${stamp(t.created_at)}: ${t.note || ""}`)));
+      closed.append(el("tr", { class: "cancelled" }, optCell(t), strikeCell(t), el("td", { colspan: "10" }, `Cancelled ${stamp(t.created_at)}: ${t.note || ""}`), el("td", {}, chartBtn(t))));
       continue;
     }
     closed.append(el("tr", {},
@@ -138,14 +146,15 @@ function render() {
       el("td", { class: "num" }, `${t.lots} × ${t.lot_size}`),
       el("td", { class: "num" }, fmtPrice(t.charges)),
       el("td", { class: "num " + (t.pnl_after > 0 ? "win" : "loss") }, el("strong", {}, signed(t.pnl_after)), el("span", { class: "sub" }, `before charges ${signed(t.pnl)}`)),
-      el("td", { class: "num" }, t.result_r == null ? "" : `${t.result_r > 0 ? "+" : ""}${t.result_r} R`)));
+      el("td", { class: "num" }, t.result_r == null ? "" : `${t.result_r > 0 ? "+" : ""}${t.result_r} R`), el("td", {}, chartBtn(t))));
   }
+  filteredNote(closed, 13);
 }
 
 // The option each signal would get, asked a few signals at a time so the first ones show quickly.
 function renderPending() {
   const now = Date.now(), closedMarket = !data.market_open;
-  const rows = data.pending.map((o) => {
+  const rows = data.pending.filter(keepRow).map((o) => {
     const sp = spotOf(o), d = entryDistance(asOrder(o), sp);
     const speed = closedMarket ? { text: "market closed" } : entrySpeed(asOrder(o), history[o.underlying_key], now);
     return { o, sp, d, speed };
@@ -160,6 +169,7 @@ function renderPending() {
   const pend = $("pending"); pend.replaceChildren();
   const shown = rows.filter((x) => pick === "all" || (x.d && x.d.group === pick));
   if (!data.pending.length) pend.append(el("tr", {}, el("td", { colspan: "13" }, "No pending option orders.")));
+  else if (!rows.length) filteredNote(pend, 13);
   else if (!shown.length) pend.append(el("tr", {}, el("td", { colspan: "13" }, "No pending order in this group right now. Press All to see every order.")));
   const delay = `${-(now % 1600)}ms`;
   for (const { o, sp, d, speed } of shown) {
@@ -181,7 +191,7 @@ function renderPending() {
       el("td", { class: "num" }, `${fmtPrice(o.entry)} / ${fmtPrice(o.stop)} / ${fmtPrice(o.target)}`,
         o.note && o.note.startsWith("waiting") ? el("span", { class: "sub loss" }, o.note) : el("span", { class: "sub" }, ENTRY_TEXT[o.entry_type] || "")),
       el("td", { class: "when" }, stamp(o.created_at), el("span", { class: "sub" }, o.placed_by === "auto" ? (o.note || "auto") : "by you")),
-      el("td", {}, rowBtn("Cancel", () => act("Order cancelled.", () => post(`/api/option-paper/${o.id}/close`))))));
+      el("td", {}, el("div", { class: "rowbtns" }, chartBtn(o), rowBtn("Cancel", () => act("Order cancelled.", () => post(`/api/option-paper/${o.id}/close`)))))));
   }
 }
 
@@ -210,7 +220,9 @@ async function load() {
   if (![...$("opt_auto_min_score").options].some((o) => o.value === score)) $("opt_auto_min_score").append(el("option", {}, score));
   $("opt_auto_min_score").value = score;
   $("opt_auto_closed").checked = Boolean(s.opt_auto_closed);
+  $("opt_auto_min_htf").value = String(Math.round(Number(s.opt_auto_min_htf || 0)));
   render();
+  if (viewing) showView(viewing, false);
 }
 async function act(done, fn) { try { await fn(); say(done); await load(); } catch (e) { say(e.message, true); } }
 
@@ -241,10 +253,11 @@ function modeTables() {
 // Automatic option orders: saved as soon as they change, like the Paper page.
 const putSettings = (body) => api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const saveAuto = () => act($("opt_auto").checked
-    ? `Automatic option orders on for score ${$("opt_auto_min_score").value} and above (market hours).`
+    ? `Automatic option orders on for LTF score ${$("opt_auto_min_score").value} and above${Number($("opt_auto_min_htf").value) ? ` and HTF score ${$("opt_auto_min_htf").value} and above` : ""} (market hours).`
     : "Automatic option orders off.",
-  () => putSettings({ opt_auto: $("opt_auto").checked, opt_auto_min_score: Number($("opt_auto_min_score").value) }));
-$("opt_auto").onchange = saveAuto; $("opt_auto_min_score").onchange = saveAuto;
+  () => putSettings({ opt_auto: $("opt_auto").checked, opt_auto_min_score: Number($("opt_auto_min_score").value), opt_auto_min_htf: Number($("opt_auto_min_htf").value) }));
+$("opt_auto").onchange = saveAuto; $("opt_auto_min_score").onchange = saveAuto; $("opt_auto_min_htf").onchange = saveAuto;
+htfLtfSelects($("o-scores"), SCORES_KEY, () => render());
 $("opt_auto_closed").onchange = () => act($("opt_auto_closed").checked
     ? "Automatic option orders will also be placed after a scan while the market is closed."
     : "Automatic option orders only in market hours.",
@@ -264,6 +277,55 @@ $("auto-run").onclick = async () => {
   } catch (e) { say(e.message, true); } finally { btn.disabled = false; }
 };
 $("reset").onclick = () => { if (confirm("Archive every option paper order and trade and start again from the capital?")) act("Option paper account reset.", () => post("/api/option-paper/reset")); };
+
+// ---- chart popup of one option order or position: the stock's chart with the zone, entry, stop and target ----
+let viewing = null;
+function kvList(pairs) { const dl = el("dl", { class: "kv" }); for (const [k, v] of pairs) if (v !== null && v !== undefined && v !== "") dl.append(el("dt", {}, k), el("dd", {}, String(v))); return dl; }
+async function showView(id, first = true) {
+  viewing = id;
+  const box = $("view");
+  if (first) { $("view-title").textContent = "Loading"; $("view-detail").replaceChildren(el("p", { class: "empty" }, "Loading")); $("view-actions").replaceChildren(); ChartPopup.opened(box, () => { viewing = null; }); }
+  let d;
+  try { d = await api(`/api/option-paper/${id}/detail`); }
+  catch (e) { $("view-detail").replaceChildren(el("p", { class: "empty" }, `Could not load it. ${e.message}`)); return; }
+  if (viewing !== id) return;
+  const t = d.trade, z = d.zone, buy = t.signal === "BUY";
+  const status = t.status === "open" ? "open position" : t.status === "pending" ? "pending order" : t.status === "cancelled" ? "cancelled" : `closed: ${WHY[t.exit_reason] || t.exit_reason || ""}`;
+  $("view-title").textContent = `${t.option_label}: ${status}`;
+  const q = new URLSearchParams({ symbol: t.underlying_key });
+  if (t.mode) q.set("mode", t.mode);
+  if (t.timeframe) q.set("tf", t.timeframe);
+  $("view-actions").replaceChildren(el("a", { class: "btn", href: "/chart?" + q.toString(), target: "_blank", rel: "noopener" }, "Open full chart"));
+  const prem = d.premium ?? t.last_premium, spot = d.price ?? t.last_spot;
+  const r = (v) => (v == null ? null : `${v > 0 ? "+" : ""}${v} R`);
+  const rows = [["Status", status], ["Signal", `${t.signal} → ${buy ? "call (CE)" : "put (PE)"}`], ["Mode", t.mode ? modeText(t.mode) : null],
+    ["Scores", scorePair(t.htf_score, t.score)], ["Strike", `${fmtPrice(t.strike)} ${t.option_type || ""}, expiry ${t.expiry || ""}${t.delta == null ? "" : `, delta ${t.delta}`}`],
+    ["Lots", `${t.lots} × ${t.lot_size} = ${t.quantity}`], ["Premium now", prem == null ? "no price" : fmtPrice(prem)], ["Stock now", spot == null ? "no price" : fmtPrice(spot)],
+    ["Entry (stock)", `${fmtPrice(t.entry)}${t.est_entry == null ? "" : ` → option about ${fmtPrice(t.est_entry_now ?? t.est_entry)}`}`],
+    ["Stop (stock)", `${fmtPrice(t.stop)}${t.stop !== t.first_stop ? ` (was ${fmtPrice(t.first_stop)}) 🔒` : ""}${(t.est_stop_now ?? t.est_stop) == null ? "" : ` → option about ${fmtPrice(t.est_stop_now ?? t.est_stop)}`}`],
+    ["Target (stock)", `${fmtPrice(t.target)}${(t.est_target_now ?? t.est_target) == null ? "" : ` → option about ${fmtPrice(t.est_target_now ?? t.est_target)}`}`],
+    ["Risk (1 R)", t.risk_amount == null ? null : `₹${money(t.risk_amount)}`], ["Placed", `${stamp(t.created_at)} ${t.placed_by === "auto" ? "(auto)" : "(by you)"}`]];
+  if (t.fill_ts) rows.push(["Bought", `${stamp(t.fill_ts)} at ${fmtPrice(t.fill_premium)} (stock ${fmtPrice(t.fill_spot)})`]);
+  if (t.exit_ts) rows.push(["Sold", `${stamp(t.exit_ts)} at ${fmtPrice(t.exit_premium)} (stock ${fmtPrice(t.exit_spot)})`],
+    ["Profit or loss after charges", signed(t.pnl_after)], ["Result", r(t.result_r)]);
+  else if (t.status === "open" && prem != null) rows.push(["Open profit or loss", signed((prem - t.fill_premium) * t.quantity)]);
+  if (t.status === "open") rows.push(["Trailing / locked", trailLines(asStock(t), spot, 0.05).lines.join(" · ")]);
+  if (z) rows.push(["Zone", `${TF_LABEL[z.timeframe] || z.timeframe} ${z.side} ${z.pattern || ""}: ${fmtPrice(z.proximal)} to ${fmtPrice(z.distal)}, ${z.status}`]);
+  if (t.note) rows.push(["Note", t.note]);
+  $("view-detail").replaceChildren(kvList(rows), el("p", { class: "hint" }, "The chart is the stock's: the option follows it. Option candles are not stored."));
+  const chartBox = $("view-chart");
+  chartBox.hidden = !t.timeframe;
+  if (chartBox.hidden) return;
+  if (!first && chartBox.dataset.shown === String(id)) return;    // refreshes keep the chart where the user left it
+  try {
+    await TradeChart.show(chartBox, { instrument_key: t.underlying_key, timeframe: t.timeframe, side: buy ? "demand" : "supply",
+      zone_created_ts: z ? (z.base_start_ts || z.created_ts) : null, zone_proximal: z ? z.proximal : null, zone_distal: z ? z.distal : null,
+      entry_ts: t.fill_ts, exit_ts: t.exit_ts, entry: t.fill_spot ?? t.entry, stop: t.stop, target: t.target,
+      result: t.status === "closed" ? (t.pnl > 0 ? "win" : "loss") : t.status === "open" ? "open" : "pending" }, null);
+    chartBox.dataset.shown = String(id);
+  } catch (e) { $("view-detail").append(el("p", { class: "empty" }, `Could not load the candles. ${e.message}`)); }
+}
+$("view-close").onclick = () => ChartPopup.close($("view"));
 
 let reloadTimer = null;
 const reloadSoon = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => load().catch(() => {}), 1000); };   // many events: one reload

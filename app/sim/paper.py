@@ -416,12 +416,16 @@ def open_option(db: Session, option_key: str, label: str, price: float, lots: in
 
 def auto_check(db: Session, rows: list, now: datetime) -> tuple[list[tuple], list[dict]]:
     """Which watched setups automatic paper trading takes now, and why the others are skipped. rows: (zone, plan)."""
+    from ..live import plan_scores, score_floor_why
     floor = float(settings_store.get(db, "paper_auto_min_score"))
+    floor_htf = float(settings_store.get(db, "paper_auto_min_htf") or 0)
     take, skip = [], []
     for z, p in rows:
         name = z.instrument_key
-        if z.score < floor:
-            skip.append({"zone_id": z.id, "instrument_key": name, "why": f"score {z.score:g} is below your auto score {floor:g}"})
+        htf, ltf = plan_scores(z, p)
+        why = score_floor_why(htf, float(z.score), floor_htf, floor)
+        if why:
+            skip.append({"zone_id": z.id, "instrument_key": name, "why": why})
             continue
         taken = db.scalars(select(PaperOrder).where(PaperOrder.zone_id == z.id, PaperOrder.archived.isnot(True),
                                                     PaperOrder.status.in_(("pending", "filled")))).first()
@@ -475,6 +479,7 @@ def summary(db: Session, prices: dict[str, float]) -> dict:
             "win_rate": round(100 * wins / len(closed), 1) if closed else None,
             "expectancy_r": round(sum(rs) / len(rs), 3) if rs else None,
             "auto": bool(settings_store.get(db, "paper_auto")), "auto_min_score": settings_store.get(db, "paper_auto_min_score"),
+            "auto_min_htf": settings_store.get(db, "paper_auto_min_htf"),
             "auto_closed": bool(settings_store.get(db, "paper_auto_closed")),
             "risk_pct": settings_store.get(db, "paper_risk_pct")}
 

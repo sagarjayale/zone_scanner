@@ -233,7 +233,8 @@ async def place(db: Session, client, plan: TradePlan, now: datetime, spot: float
         return {"skipped": c["skipped"]}
     zone, leg, lots = c["zone"], c["leg"], c["lots"]
     t = OptionPaperTrade(status="pending", underlying_key=c["key"], symbol=_symbol(db, c["key"]), mode=plan.mode, timeframe=zone.timeframe,
-                         zone_id=zone.id, plan_id=plan.id, signal=c["signal"], score=zone.score, entry_type=plan.entry_type or "TYPE_1",
+                         zone_id=zone.id, plan_id=plan.id, signal=c["signal"], score=zone.score, htf_score=plan_scores(zone, plan)[0],
+                         entry_type=plan.entry_type or "TYPE_1",
                          signal_ts=plan.created_ts, option_key=leg["instrument_key"], option_label=c["label"], option_type=c["option_type"],
                          strike=c["strike"], expiry=c["expiry"], strike_rule=c["rule"], delta=leg.get("delta"), gamma=leg.get("gamma"),
                          placed_by=placed_by, lot_size=c["lot"], lots=lots, quantity=lots * c["lot"], entry=plan.entry, stop=plan.stop,
@@ -292,6 +293,16 @@ async def previews(db: Session, client, plans: list[TradePlan], now: datetime, p
         _previews[p.id] = (now, v)
         out[p.id] = v
     return out
+
+
+def plan_scores(z, p):
+    from ..live import plan_scores as scores
+    return scores(z, p)
+
+
+def score_floor_why(*a):
+    from ..live import score_floor_why as why
+    return why(*a)
 
 
 def _symbol(db: Session, key: str) -> str:
@@ -498,9 +509,11 @@ async def auto_place(db: Session, client, rows: list, now: datetime, prices: dic
     for z, p in rows:
         if z.instrument_key not in has_options:                # stocks without options are not option trades
             continue
-        if (z.score or 0) < floor:
+        htf, _ = plan_scores(z, p)
+        why = score_floor_why(htf, float(z.score or 0), float(_s(db, "opt_auto_min_htf") or 0), floor)
+        if why:
             if force:
-                out["skipped"].append({"symbol": _symbol(db, z.instrument_key), "mode": p.mode, "why": f"score {z.score:g} is below your auto score {floor:g}"})
+                out["skipped"].append({"symbol": _symbol(db, z.instrument_key), "mode": p.mode, "why": why})
             continue
         last = _tried.get(p.id)
         if not force and last is not None and (now - last).total_seconds() < RETRY_MINUTES * 60:

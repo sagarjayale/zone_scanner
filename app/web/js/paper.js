@@ -43,10 +43,15 @@ function ladderBar(L) {
 // "Entry type 1, signal 03 Nov 10:45" under the entry time.
 const entryLine = (t) => [ENTRY_TEXT[t.entry_type] || "", t.signal_ts ? `signal ${stamp(t.signal_ts)}` : ""].filter(Boolean).join(", ");
 
+const SCORES_KEY = "zoneScanner.paper.scores";
+const scoreF = () => htfLtfValues(SCORES_KEY);
+const keepRow = (x) => passesHtfLtf(x.htf_score, x.ltf_score, scoreF());
+const scoreSub = (x) => (x.htf_score == null && x.ltf_score == null ? "" : el("span", { class: "sub" }, scorePair(x.htf_score, x.ltf_score)));
+
 function renderOpen() {
   const open = $("open"); open.replaceChildren();
   if (!data.open.length) open.append(el("tr", {}, el("td", { colspan: "13" }, "No open positions. An entry type 1 order becomes a position when the live price reaches its entry; an entry type 2 or 3 order when its candles have closed.")));
-  for (const t of data.open) {
+  for (const t of data.open.filter(keepRow)) {
     const p = priceOf(t), pnl = livePnl(t), zone = t.kind !== "option", old = fromClose(t);
     const stop = zone ? el("input", { class: "edit", type: "number", step: String(t.tick || 0.05), value: tickPrice(t.stop, t.tick), "aria-label": "Stop" }) : "";
     const target = zone ? el("input", { class: "edit", type: "number", step: String(t.tick || 0.05), value: tickPrice(t.target, t.tick), "aria-label": "Target" }) : "";
@@ -61,7 +66,7 @@ function renderOpen() {
         : "");
     const cls = [tv && tv.locked ? "pos-locked" : "", tv && tv.nearStop ? "near-stop" : ""].filter(Boolean).join(" ");
     open.append(el("tr", { class: cls }, el("td", {}, t.symbol, tv && tv.nearStop ? el("span", { class: "near-stop-label" }, "near the stop") : ""),
-      el("td", {}, zone ? tfText(t.mode, t.timeframe) : ""),
+      el("td", {}, zone ? tfText(t.mode, t.timeframe) : "", zone ? scoreSub(t) : ""),
       el("td", {}, sideTag(t)), el("td", { class: "num" }, String(t.quantity)),
       el("td", { class: "when" }, stamp(t.fill_ts), zone ? el("span", { class: "sub" }, entryLine(t)) : ""),
       el("td", { class: "num" }, fmtPrice(tickPrice(t.fill_price, t.tick))),
@@ -76,11 +81,12 @@ function renderOpen() {
         zone ? el("button", { class: "btn", onclick: () => act(`Stop and target saved for ${t.symbol}.`, () => api(`/api/paper/positions/${t.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stop: Number(stop.value), target: Number(target.value) }) })) }, "Save") : "",
         el("button", { class: "btn", onclick: () => act(`${t.symbol} closed.`, () => post(`/api/paper/positions/${t.id}/close`)) }, "Close now")))));
   }
+  filteredNote(open, 13);
 }
 
 function renderPending() {
   const now = Date.now(), closedMarket = data.market_open === false;
-  const rows = data.pending.map((o) => {
+  const rows = data.pending.filter(keepRow).map((o) => {
     const p = priceOf(o), old = fromClose(o);
     const d = entryDistance(o, p);
     const sp = old ? { kind: "closed", text: closeLabel(o) } : closedMarket ? { kind: "closed", text: "market closed" } : entrySpeed(o, history[o.instrument_key], now);
@@ -97,6 +103,7 @@ function renderPending() {
   const pend = $("pending"); pend.replaceChildren();
   const shownRows = rows.filter((x) => pick === "all" || (x.d && x.d.group === pick));
   if (!data.pending.length) pend.append(el("tr", {}, el("td", { colspan: "13" }, "No pending orders. Use Paper trade on a setup in the scanner, or switch on automatic orders above.")));
+  else if (!rows.length) filteredNote(pend, 13);
   else if (!shownRows.length) pend.append(el("tr", {}, el("td", { colspan: "13" }, "No pending order in this group right now. Press All to see every order.")));
   const delay = `${-(now % 1600)}ms`;          // keeps the pulse smooth across re-renders
   for (const { o, p, d, sp, old } of shownRows) {
@@ -109,7 +116,7 @@ function renderPending() {
         o.wait ? el("span", { class: "sub wrap" }, o.wait) : "",
         o.note ? el("span", { class: "order-note" }, o.note) : "");
     pend.append(el("tr", { class: d ? "near-row near-" + d.group : "" }, el("td", {}, o.symbol), dist,
-      el("td", {}, tfText(o.mode, o.timeframe)), el("td", {}, sideTag(o)), el("td", { class: "num" }, String(o.quantity)),
+      el("td", {}, tfText(o.mode, o.timeframe), scoreSub(o)), el("td", {}, sideTag(o)), el("td", { class: "num" }, String(o.quantity)),
       el("td", {}, ENTRY_TEXT[o.entry_type] || "Entry type 1", el("span", { class: "sub wrap" }, o.entry_type === "TYPE_2" || o.entry_type === "TYPE_3" ? `waits until ${ENTRY_HOW[o.entry_type]}` : "limit at the proximal line")),
       el("td", { class: "num" }, fmtPrice(tickPrice(o.entry, o.tick)), el("span", { class: "sub" }, o.entry_type === "TYPE_2" || o.entry_type === "TYPE_3" ? "proximal line, until the entry" : "")),
       el("td", { class: "num" }, fmtPrice(tickPrice(o.stop, o.tick))), el("td", { class: "num" }, fmtPrice(tickPrice(o.target, o.tick))),
@@ -132,8 +139,8 @@ function render() {
   const closed = $("closed"); closed.replaceChildren();
   if (!data.closed.length) closed.append(el("tr", {}, el("td", { colspan: "14" }, "No closed trades yet.")));
   const why = { stop: "Stop", trail: "Trailing stop", target: "Target", manual: "Closed by you" };
-  for (const t of data.closed) {
-    closed.append(el("tr", {}, el("td", {}, t.symbol), el("td", {}, t.kind === "option" ? "" : tfText(t.mode, t.timeframe)), el("td", {}, sideTag(t)),
+  for (const t of data.closed.filter(keepRow)) {
+    closed.append(el("tr", {}, el("td", {}, t.symbol), el("td", {}, t.kind === "option" ? "" : tfText(t.mode, t.timeframe), t.kind === "option" ? "" : scoreSub(t)), el("td", {}, sideTag(t)),
       el("td", { class: "num" }, String(t.quantity)),
       el("td", { class: "when" }, stamp(t.fill_ts), t.kind === "option" ? "" : el("span", { class: "sub" }, entryLine(t))), el("td", { class: "when" }, stamp(t.exit_ts)),
       el("td", {}, durationText(t.open_s), t.waited_s >= 60 ? el("span", { class: "sub" }, `waited ${durationText(t.waited_s)} for the fill`) : ""),
@@ -143,6 +150,7 @@ function render() {
         t.pnl_after_charges == null ? "" : el("span", { class: "sub" }, `after charges ${signed(t.pnl_after_charges)}`)), el("td", { class: "num" }, t.result_r == null ? "" : `${t.result_r > 0 ? "+" : ""}${t.result_r} R`),
       el("td", {}, el("button", { class: "btn", onclick: () => showView({ trade_id: t.id }) }, t.kind === "option" ? "Details" : "Chart"))));
   }
+  filteredNote(closed, 14);
 }
 
 // "Enter now at market": fill a pending order at once at the live price (plus slippage), whatever its entry type.
@@ -168,7 +176,7 @@ async function showView(ref, scroll = true) {
   const box = $("view");
   box.hidden = false;
   if (scroll) $("view-detail").replaceChildren(el("p", { class: "empty" }, "Loading"));
-  if (scroll) box.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (scroll) ChartPopup.opened(box, () => { viewing = null; });
   let d;
   try { d = await api(`/api/paper/detail?${ref.order_id ? "order_id=" + ref.order_id : "trade_id=" + ref.trade_id}`); }
   catch (e) { $("view-detail").replaceChildren(el("p", { class: "empty" }, `Could not load it. ${e.message}`)); return; }
@@ -185,7 +193,8 @@ async function showView(ref, scroll = true) {
   }
   if (o && o.status === "pending") actions.append(el("button", { class: "btn primary", onclick: () => enterNow({ ...o, symbol: d.symbol, price: d.price }) }, "Enter now at market"));
   const r = (v) => (v == null ? null : `${v > 0 ? "+" : ""}${v} R`);
-  const rows = [["Status", status], ["Live price", d.price == null ? "none" : fmtPrice(d.price)]];
+  const listed = ref.order_id ? data.pending.find((x) => x.id === ref.order_id) : [...data.open, ...data.closed].find((x) => x.id === ref.trade_id && x.kind !== "option");
+  const rows = [["Status", status], ["Scores", listed ? scorePair(listed.htf_score, listed.ltf_score) : null], ["Live price", d.price == null ? "none" : fmtPrice(d.price)]];
   if (p) rows.push(["Mode", modeText(p.mode)], ["Entry type", ENTRY_TEXT[p.entry_type] || p.entry_type],
     ["Zone used", p.is_default === false ? "another LTF zone (not the mode's default zone)" : "the mode's default LTF zone"],
     ["Trade score", p.score == null ? null : `${p.score} (${LABEL_TEXT[p.label] || p.label})`], ["Curve when planned", lower(p.curve)],
@@ -210,21 +219,24 @@ async function showView(ref, scroll = true) {
       result: t ? (t.exit_ts ? t.result : "open") : "pending" }, null);
   } catch (e) { $("view-detail").append(el("p", { class: "empty" }, `Could not load the candles. ${e.message}`)); }
 }
-$("view-close").onclick = () => { viewing = null; $("view").hidden = true; };
+$("view-close").onclick = () => ChartPopup.close($("view"));
 
 async function load() {
   [data, summary] = await Promise.all([api("/api/paper/positions"), api("/api/paper/summary")]);
-  $("auto").checked = summary.auto; $("auto-score").value = String(summary.auto_min_score); $("auto-closed").checked = Boolean(summary.auto_closed);
+  $("auto").checked = summary.auto; $("auto-score").value = String(summary.auto_min_score); $("auto-htf").value = String(summary.auto_min_htf || 0); $("auto-closed").checked = Boolean(summary.auto_closed);
   render();
   if (viewing) showView(viewing, false);
 }
 async function act(done, fn) { try { await fn(); say(done); await load(); } catch (e) { say(e.message, true); } }
 
 async function saveAuto() {
-  await act($("auto").checked ? `Automatic orders on for score ${$("auto-score").value} and above.` : "Automatic orders off.",
-    () => api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paper_auto: $("auto").checked, paper_auto_min_score: Number($("auto-score").value) }) }));
+  const htfWord = Number($("auto-htf").value) ? ` and HTF score ${$("auto-htf").value} and above` : "";
+  await act($("auto").checked ? `Automatic orders on for LTF score ${$("auto-score").value} and above${htfWord}.` : "Automatic orders off.",
+    () => api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paper_auto: $("auto").checked,
+      paper_auto_min_score: Number($("auto-score").value), paper_auto_min_htf: Number($("auto-htf").value) }) }));
 }
-$("auto").onchange = saveAuto; $("auto-score").onchange = saveAuto;
+$("auto").onchange = saveAuto; $("auto-score").onchange = saveAuto; $("auto-htf").onchange = saveAuto;
+htfLtfSelects($("p-scores"), SCORES_KEY, () => { if (summary) render(); });
 $("auto-closed").onchange = () => act($("auto-closed").checked ? "Automatic orders will also be placed after a scan while the market is closed." : "Automatic orders only in market hours.",
   () => api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paper_auto_closed: $("auto-closed").checked }) }));
 // "Place automatic orders now": from the last saved scan. Shows what was placed and why the others were skipped.

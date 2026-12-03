@@ -26,8 +26,10 @@
 
 
   <div class="actions">
-    <label class="check"><input type="checkbox" id="opt_auto"> Take every signal automatically with options at score</label>
-    <select id="opt_auto_min_score" aria-label="Minimum score for automatic option orders"><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
+    <label class="check"><input type="checkbox" id="opt_auto"> Take every signal automatically with options when the LTF score is at least</label>
+    <select id="opt_auto_min_score" aria-label="Minimum LTF score for automatic option orders"><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option></select>
+    <label for="opt_auto_min_htf">and the HTF score at least</label>
+    <select id="opt_auto_min_htf" aria-label="Minimum HTF score for automatic option orders"><option value="0">any</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>
     <label class="check" title="After a scan while the market is closed (Scan all, the 09:00 and 15:40 scans), choose the option for each signal from the last option chain prices and place it as pending. It buys from the open, when the stock reaches the entry."><input type="checkbox" id="opt_auto_closed"> Also place automatic option orders after a scan when the market is closed</label>
     <button class="btn" id="auto-run" title="Option orders for every signal at or above the automatic score, from the last saved scan">Place automatic option orders now</button>
     <span class="spacer"></span>
@@ -63,6 +65,12 @@
   </details>
   <p class="status" id="status" role="status"></p>
   <div class="auto-result" id="auto-result" hidden aria-live="polite"></div>
+  <div class="filters hl-bar"><span class="lbl">Show only</span><span class="hl-filters" id="o-scores"></span></div>
+  <section class="paper-view chart-popup" id="view" hidden role="dialog" aria-modal="true" aria-labelledby="view-title">
+    <div class="head"><h2 id="view-title">Chart</h2><span class="spacer"></span><span id="view-actions"></span>
+      <button class="btn" id="view-close" aria-label="Close the chart">✕ Close</button></div>
+    <div class="body"><div class="chartbox" id="view-chart"></div><div id="view-detail"></div></div>
+  </section>
 
   <h2>Open positions</h2>
   <div class="table-wrap"><table class="board"><thead><tr><th>Option</th><th>Strike</th><th>Bought at</th><th>Premium now</th>
@@ -81,14 +89,16 @@
   <h2>Signals you can trade</h2>
   <p class="hint">The scanner's current plans on stocks that have options (others are not shown). For each one the option it would get now is shown (from the option chain,
     refreshed every 15 minutes); Place option order chooses it again from the live chain.</p>
-  <div class="table-wrap"><table class="board"><thead><tr><th>Stock</th><th>Signal</th><th>Score</th><th>Entry / stop / target (stock)</th>
+  <div class="table-wrap"><table class="board"><thead><tr><th>Stock</th><th>Signal</th><th>Scores</th><th>Entry / stop / target (stock)</th>
     <th>Option</th><th>Strike</th><th>Premium now</th><th>Est. buy at</th><th>Lots · cost</th><th></th></tr></thead><tbody id="signals"></tbody></table></div>
 
   <div class="head"><h2>Closed trades</h2><span class="spacer"></span><a class="btn" id="export" href="/api/option-paper/export" download>Download CSV</a></div>
   <div class="table-wrap"><table class="board"><thead><tr><th>Option</th><th>Strike</th><th>Premium in → out</th><th>Change</th><th>Stock in → out</th><th>Why</th>
-    <th>Entry time</th><th>Duration</th><th>Lots</th><th>Charges</th><th>Profit or loss after charges</th><th>Result</th></tr></thead><tbody id="closed"></tbody></table></div>
+    <th>Entry time</th><th>Duration</th><th>Lots</th><th>Charges</th><th>Profit or loss after charges</th><th>Result</th><th></th></tr></thead><tbody id="closed"></tbody></table></div>
 </main>
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
 <script src="/static/js/common.js"></script>
+<script src="/static/js/tradechart.js"></script>
 <script src="/static/js/paperview.js"></script>
 <script src="/static/js/optionpaper.js"></script>
 </body>

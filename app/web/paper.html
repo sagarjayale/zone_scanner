@@ -20,8 +20,10 @@
   <p class="lede">Practice with the scanner's own plans. A trade score of 7 or more is an entry type 1 order (a limit at the proximal line); a score of 5 to 6.5 is an entry type 2 or 3 order, which waits for its candles. Fills are simulated against live Upstox prices; no order is ever sent to your broker.</p>
   <dl class="figures" id="figures"></dl>
   <div class="actions">
-    <label class="check"><input type="checkbox" id="auto"> Take every setup automatically at score</label>
-    <select id="auto-score" aria-label="Minimum score for automatic orders"><option>5</option><option>6</option><option>7</option><option selected>8</option></select>
+    <label class="check"><input type="checkbox" id="auto"> Take every setup automatically when the LTF score is at least</label>
+    <select id="auto-score" aria-label="Minimum LTF score for automatic orders"><option>5</option><option>6</option><option>7</option><option selected>8</option><option>9</option></select>
+    <label for="auto-htf">and the HTF score at least</label>
+    <select id="auto-htf" aria-label="Minimum HTF score for automatic orders"><option value="0">any</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>
     <label class="check" title="After a scan while the market is closed (Scan all, the 09:00 and 15:40 scans), place automatic orders from the saved scan. They fill from the open, with live prices."><input type="checkbox" id="auto-closed"> Also place automatic orders after a scan when the market is closed</label>
     <button class="btn" id="auto-run" title="From the last saved scan: no download and no new scan">Place automatic orders now</button>
     <span class="spacer"></span>
@@ -29,8 +31,9 @@
   </div>
   <p class="status" id="status" role="status"></p>
   <div class="auto-result" id="auto-result" hidden aria-live="polite"></div>
-  <section class="paper-view" id="view" hidden aria-live="polite">
-    <div class="head"><h2 id="view-title"></h2><span class="spacer"></span><span id="view-actions"></span><button class="btn" id="view-close">Close chart</button></div>
+  <div class="filters hl-bar"><span class="lbl">Show only</span><span class="hl-filters" id="p-scores"></span></div>
+  <section class="paper-view chart-popup" id="view" hidden aria-live="polite" role="dialog" aria-modal="true" aria-labelledby="view-title">
+    <div class="head"><h2 id="view-title"></h2><span class="spacer"></span><span id="view-actions"></span><button class="btn" id="view-close" aria-label="Close the chart">✕ Close</button></div>
     <div class="body">
       <div class="chartbox" id="view-chart"></div>
       <div id="view-detail"></div>

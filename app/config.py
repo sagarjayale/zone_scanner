@@ -99,7 +99,8 @@ DEFAULTS = {
     "stamp_intraday_pct": 0.003,     # stamp duty on the buy side, intraday
     # paper trading
     "paper_capital": 1000000.0, "paper_risk_pct": 1.0, "paper_slippage_pct": 0.05,
-    "paper_auto": False, "paper_auto_min_score": 8,
+    "paper_auto": False, "paper_auto_min_score": 8,   # automatic paper orders: the LTF (trade) score at least this
+    "paper_auto_min_htf": 0,         # ... and the HTF zone's score at least this (0 = any)
     "paper_auto_closed": False,      # also place automatic orders after a scan while the market is closed (from the saved scan)
     # option paper trading (its own account): buy a call on a BUY signal, a put on a SELL signal, managed on the stock's price
     "opt_paper_capital": 500000.0, "opt_paper_risk_pct": 1.0,
@@ -112,7 +113,8 @@ DEFAULTS = {
     "opt_mode_min_days": {},         # by mode: minimum days to expiry for each mode ({} = the built-in table)
     "opt_min_days": 7,               # one number for every mode: nearest expiry with at least this many days left
     "opt_max_premium_pct": 20.0,     # one trade's premium at most this % of the option account balance
-    "opt_auto": False, "opt_auto_min_score": 8,
+    "opt_auto": False, "opt_auto_min_score": 8,       # automatic option orders: the LTF (trade) score at least this
+    "opt_auto_min_htf": 0,           # ... and the HTF zone's score at least this (0 = any)
     "opt_auto_closed": False,        # automatic option orders also after a scan while the market is closed (last chain prices)
     "opt_expiry_close": "15:15",     # positions are closed at this time on their expiry day
     "opt_premium_stop_pct": 0.0,     # extra stop on the premium: close when it falls this % below the fill (0 = off)

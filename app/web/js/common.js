@@ -147,6 +147,30 @@ function buildScoreFilters(box, changed) {
   }
   box.append(el("button", { class: "btn", id: "sf-clear", onclick: () => { for (const [key] of SCORE_FILTERS) document.getElementById("sf-" + key).value = "0"; saveScoreFilters(); changed(); } }, "Clear score filters"));
 }
+// HTF and LTF score filters for the EYE, Premium, Paper and Option paper pages: two selects, remembered per page.
+const HL_STEPS = [0, 4, 5, 6, 7, 8, 9];
+function htfLtfLoad(key) { try { return { htf: 0, ltf: 0, ...JSON.parse(localStorage.getItem(key) || "{}") }; } catch (e) { return { htf: 0, ltf: 0 }; } }
+function htfLtfSelects(box, key, changed) {
+  const now = htfLtfLoad(key);
+  const out = [];
+  for (const [k, label] of [["htf", "HTF score"], ["ltf", "LTF score"]]) {
+    const sel = el("select", { id: `${key.replace(/\W/g, "-")}-${k}`, "aria-label": `${label}, at least` });
+    for (const v of HL_STEPS) sel.append(el("option", { value: String(v) }, v ? `${label} ${v}+` : `${label}: any`));
+    sel.value = String(now[k] || 0);
+    sel.onchange = () => { const cur = htfLtfLoad(key); cur[k] = Number(sel.value); try { localStorage.setItem(key, JSON.stringify(cur)); } catch (e) { /* storage not available */ } changed(); };
+    out.push(sel);
+  }
+  box.replaceChildren(...out);
+}
+function htfLtfValues(key) { return htfLtfLoad(key); }
+// A missing score fails its filter only when that filter is set.
+function passesHtfLtf(htf, ltf, f) {
+  if (f.htf && !(htf != null && htf >= f.htf)) return false;
+  if (f.ltf && !(ltf != null && ltf >= f.ltf)) return false;
+  return true;
+}
+const scorePair = (htf, ltf) => `HTF ${htf == null ? "–" : htf} · LTF ${ltf == null ? "–" : ltf}`;
+
 function readScoreFilters() { const out = {}; for (const [key] of SCORE_FILTERS) out[key] = Number(document.getElementById("sf-" + key).value); return out; }
 function saveScoreFilters() { try { localStorage.setItem(SCORE_KEY, JSON.stringify(readScoreFilters())); } catch (e) { /* storage not available */ } }
 // Does one result row pass? A missing zone fails its filter. The LTF demand filter judges buy setups and the LTF
@@ -159,4 +183,37 @@ function passesScores(r, f) {
   if (z && z.side === "demand" && f.ld && z.score < f.ld) return false;
   if (z && z.side === "supply" && f.ls && z.score < f.ls) return false;
   return true;
+}
+// Chart popup: a section shown as a modal window over the page. Close with ✕, Esc or a click outside it.
+const ChartPopup = (() => {
+  let back = null, current = null, onClose = null, lastFocus = null;
+  function close(box) {
+    const b = box || current;
+    if (!b) return;
+    b.hidden = true; b.classList.remove("open");
+    if (back) back.hidden = true;
+    document.body.classList.remove("popup-open");
+    const cb = onClose; current = null; onClose = null;
+    if (cb) cb();
+    if (lastFocus && lastFocus.focus) try { lastFocus.focus(); } catch (e) { /* the button may be gone */ }
+  }
+  function opened(box, whenClosed) {
+    if (!back) {
+      back = el("div", { class: "popup-back", hidden: "" });
+      back.addEventListener("click", () => close());
+      document.body.append(back);
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && current) close(); });
+    }
+    if (current !== box) lastFocus = document.activeElement;
+    current = box; onClose = whenClosed || null;
+    box.hidden = false; box.classList.add("open"); back.hidden = false;
+    document.body.classList.add("popup-open");
+    const btn = box.querySelector("[data-popup-close], .popup-close, button");
+    if (btn) try { btn.focus({ preventScroll: true }); } catch (e) { /* old browser */ }
+  }
+  return { opened, close, isOpen: () => current !== null };
+})();
+// A table whose rows are all hidden by the HTF / LTF filter says so instead of showing nothing.
+function filteredNote(tbody, cols) {
+  if (!tbody.children.length) tbody.append(el("tr", {}, el("td", { colspan: String(cols) }, "Hidden by the HTF / LTF score filter above. Set it to any to see every row.")));
 }

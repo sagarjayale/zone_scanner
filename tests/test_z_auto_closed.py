@@ -43,7 +43,7 @@ def test_auto_run_places_and_says_why_it_skips():
         settings_store.put(db, "paper_auto_min_score", 8)
         try:
             out = paper.auto_run(db, rows, now)
-            assert out["placed"] == [] and out["skipped"][0]["why"] == "score 7 is below your auto score 8"
+            assert out["placed"] == [] and out["skipped"][0]["why"] == "LTF score 7 is below your auto LTF score 8"
             settings_store.put(db, "paper_auto_min_score", 7)
             out = paper.auto_run(db, rows, now, "placed while the market was closed")
             assert len(out["placed"]) == 1 and (out["placed"][0]["entry"], out["placed"][0]["stop"]) == (521.0, 514.0)

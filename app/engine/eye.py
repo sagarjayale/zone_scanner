@@ -162,7 +162,8 @@ def rows_for(db: Session, key: str, now: datetime | None = None) -> dict[str, di
         sig = data.get("signal") or {}
         out[mode] = {**shared, "zones": zones, "candles": candles, "scan_price": data.get("cmp") or shared["last_close"],
                      "signal": sig.get("signal") or "NO_TRADE", "signal_score": sig.get("score"), "entry": sig.get("entry"),
-                     "stoploss": sig.get("stoploss"), "target": sig.get("target"), "trade_side": data.get("trade_side")}
+                     "stoploss": sig.get("stoploss"), "target": sig.get("target"), "trade_side": data.get("trade_side"),
+                     "ltf_score": (data.get("ltf_zone") or {}).get("score"), "ltf_side": (data.get("ltf_zone") or {}).get("side")}
     return out
 
 
@@ -202,6 +203,7 @@ def scan(db: Session, keys: list[str], mode: str, prices: dict, approach_pct: fl
         rows.append({"instrument_key": k, "symbol": names.get(k) or k.split("|")[-1], "is_index": "_INDEX|" in k, "price": price,
                      "atr_pct": h.get("atr_pct"), "atm_iv": h.get("atm_iv"), "iv_pct": h.get("iv_pct"), "signal": h.get("signal"),
                      "signal_score": h.get("signal_score"), "entry": h.get("entry"), "stoploss": h.get("stoploss"), "target": h.get("target"),
+                     "ltf_score": h.get("ltf_score", h.get("signal_score")), "ltf_side": h.get("ltf_side"),
                      "demand": side_view(zones, "demand", price, candles, approach_pct, max_tests),
                      "supply": side_view(zones, "supply", price, candles, approach_pct, max_tests)})
     return rows, missing

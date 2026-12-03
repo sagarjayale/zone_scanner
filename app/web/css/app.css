@@ -372,3 +372,12 @@ table.trail-ex td, table.trail-ex th { padding: 4px 12px; }
 .panel fieldset { border: 0; padding: 0; margin: 0 0 10px; }
 .panel fieldset legend { font-weight: 600; margin-bottom: 4px; }
 .obt-form input[type="date"] { background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; min-height: 34px; }
+
+/* Chart popup (Paper and Option paper): the chart panel opens as a window over the page */
+.popup-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 900; }
+.popup-back[hidden] { display: none; }
+.chart-popup.open { position: fixed; z-index: 901; top: 4vh; left: 50%; transform: translateX(-50%); width: min(1200px, calc(100vw - 32px));
+  max-height: 92vh; overflow: auto; margin: 0; box-shadow: 0 12px 40px rgba(0, 0, 0, .45); }
+body.popup-open { overflow: hidden; }
+@media (max-width: 600px) { .chart-popup.open { top: 0; width: 100vw; max-height: 100vh; border-radius: 0; } }
+.hl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }

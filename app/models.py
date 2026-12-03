@@ -219,7 +219,8 @@ class OptionPaperTrade(Base):
     zone_id: Mapped[int | None] = mapped_column(Integer, index=True)
     plan_id: Mapped[int | None] = mapped_column(Integer)
     signal: Mapped[str] = mapped_column(String(4))               # BUY | SELL
-    score: Mapped[float | None] = mapped_column(Double)
+    score: Mapped[float | None] = mapped_column(Double)          # the LTF (entry zone) score
+    htf_score: Mapped[float | None] = mapped_column(Double)      # the HTF zone's score
     entry_type: Mapped[str | None] = mapped_column(String(8))
     signal_ts: Mapped[datetime | None] = mapped_column(DateTime)
     option_key: Mapped[str | None] = mapped_column(String(64), index=True)
