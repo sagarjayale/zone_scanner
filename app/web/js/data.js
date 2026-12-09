@@ -71,5 +71,30 @@ document.getElementById("backfill").onclick = () => {
 };
 
 showToken(document.getElementById("token"));
+// Download progress of new stocks (a big list such as Nifty 500): a light call every 4 s; the full table, which can
+// hold thousands of rows, is redrawn only every 30 s while work is going on, so the page never freezes.
+function hm(min) { return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`; }
+async function loadProgress() {
+  const p = await api("/api/instruments/progress");
+  const line = $1("progress-line");
+  const left = Object.keys(p.left_index || {});
+  const parts = [];
+  if (p.waiting) {
+    const st = p.states || {};
+    parts.push(`New stocks: ${p.ready} of ${p.total} ready, ${p.waiting} still to download` +
+      ` (${["queued", "downloading", "scanning", "failed"].filter((k) => st[k]).map((k) => `${st[k]} ${k}`).join(", ")}), about ${hm(p.minutes_left)} left.`);
+    if (p.deferred) parts.push("The market is open: the download starts after the close (15:50 IST).");
+  }
+  if (left.length) parts.push(`Left their index (remove them in Settings if you wish): ${left.slice(0, 20).map((k) => `${names[k] || k} (${p.left_index[k]})`).join(", ")}${left.length > 20 ? ` and ${left.length - 20} more` : ""}.`);
+  line.textContent = parts.join(" ");
+  return p.waiting > 0;
+}
+let lastTable = Date.now();
 loadTable().catch((e) => say(`Could not load the table. ${e.message}`, true));
-setInterval(() => { if (busy) loadTable().catch(() => {}); }, 4000);      // keep the page moving while stocks are in progress
+loadProgress().catch(() => {});
+setInterval(async () => {
+  try {
+    const moving = await loadProgress();
+    if ((busy || moving) && Date.now() - lastTable > 30000) { lastTable = Date.now(); await loadTable(); }
+  } catch (e) { /* the next tick tries again */ }
+}, 4000);

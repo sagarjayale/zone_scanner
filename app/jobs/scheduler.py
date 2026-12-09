@@ -65,6 +65,47 @@ async def morning_prep(client):
     return await run_job("morning prep", work)
 
 
+# ---- big stock lists (Nifty 200, Nifty 500, F&O stocks)
+BIG_ADD = 20                  # more new stocks than this, added in market hours, download after the close
+CALLS_PER_NEW_STOCK = 25      # about: 5 min (180 days), 30 min (from 2022) and daily (from 2000) for one new stock
+CANDLE_CALLS_PER_30M = 950    # the app's own cap on Upstox candle calls (UpstoxClient throttle)
+NEAR_ZONE_R = 1.0             # smart sync: a watched setup counts as active when the price is within this many R of its entry
+
+
+def fno_first(db, keys: list[str]) -> list[str]:
+    """Stocks with options first (they can also be traded in Option paper), each group in the order given."""
+    from sqlalchemy import select
+    fno = set(db.scalars(select(Instrument.underlying_key).where(Instrument.segment == "NSE_FO", Instrument.instrument_type.in_(("CE", "PE")),
+                                                                       Instrument.underlying_key.in_(keys)).distinct())) if keys else set()
+    return [k for k in keys if k in fno] + [k for k in keys if k not in fno]
+
+
+async def download_new(client, keys: list[str], report) -> None:
+    """Download and scan stocks added to the list (never ready yet): F&O stocks first, a few at a time, under the throttle."""
+    await each_instrument(keys, lambda key: prepare(client, key), report, "new instruments ready")
+
+
+def active_keys(db, keys: list[str], now: datetime) -> list[str]:
+    """Smart sync: the stocks whose 5-minute candles matter during market hours. Indices, anything with a paper order
+    or position (shares or options), and watched setups whose price is within NEAR_ZONE_R R of the entry (or has no price yet)."""
+    from sqlalchemy import select
+    from ..models import OptionPaperTrade
+    held = {o.instrument_key for o in paper.live_orders(db)} | {t.instrument_key for t in paper.open_trades(db) if t.kind != "option"}
+    held |= set(db.scalars(select(OptionPaperTrade.underlying_key).where(OptionPaperTrade.status.in_(("pending", "open")))))
+    prices = live.state["prices"]
+    near = set()
+    for z, p in live.watch_rows(db):
+        price, risk = prices.get(z.instrument_key), abs((p.entry or 0) - (p.stop or 0))
+        if price is None or not risk or abs(price - p.entry) <= NEAR_ZONE_R * risk:
+            near.add(z.instrument_key)
+    return [k for k in keys if "_INDEX|" in k or k in held or k in near]
+
+
+def smart_sync_on(db, keys: list[str]) -> bool:
+    above = int(settings_store.get(db, "smart_sync_above") or 0)
+    return bool(above) and len(keys) > above
+
+
 SYNC_AT_ONCE = 4     # instruments downloaded side by side; the Upstox throttle still caps the request rate
 
 
@@ -112,7 +153,7 @@ async def prepare(client, key: str, timeframes: list[str] | None = None, repair:
 
 
 async def sync_and_scan(client, job_type: str, timeframes: list[str] | None = None, repair: bool = False,
-                        retry_if_late: bool = False, now: datetime | None = None, force: bool = True):
+                        retry_if_late: bool = False, now: datetime | None = None, force: bool = True, smart: bool = False):
     """Sync every instrument in the stock list, scan it, then tell the pages.
     force=False scans only the timeframes that received a new candle (the five-minute job)."""
     paper_events: list[dict] = []
@@ -120,6 +161,11 @@ async def sync_and_scan(client, job_type: str, timeframes: list[str] | None = No
     async def work(db, report):
         held = {o.instrument_key for o in paper.live_orders(db)} | {t.instrument_key for t in paper.open_trades(db) if t.kind != "option"}
         keys = _universe(db) + sorted(held - set(_universe(db)))   # anything held on paper is kept in step too
+        if smart and smart_sync_on(db, _universe(db)):
+            ready = set(status.ready_keys(db, keys))         # new stocks download after the close, not in the 5-minute job
+            every = keys
+            keys = [k for k in active_keys(db, keys, now or data_sync.now_ist()) if k in ready or k in held]
+            report(f"smart sync: {len(keys)} active of {len(every)}")
 
         async def one(key: str):
             await prepare(client, key, timeframes, repair, retry_if_late, now, force)
@@ -202,7 +248,62 @@ async def bar_close(client, now: datetime | None = None):
     now = now or data_sync.now_ist()
     if not (time(9, 20) <= now.time() <= time(15, 36)):
         return None
-    return await sync_and_scan(client, "bar close", closed_timeframes(now), retry_if_late=True, now=now, force=False)
+    return await sync_and_scan(client, "bar close", closed_timeframes(now), retry_if_late=True, now=now, force=False, smart=True)
+
+
+async def queued_downloads(client, now: datetime | None = None):
+    """Stocks in the list that were never downloaded (a big list added in market hours, or interrupted): download
+    and scan them now. Runs after the close and on Saturday; does nothing when there are none."""
+    with SessionLocal() as db:
+        keys = _universe(db)
+        waiting = fno_first(db, [k for k, v in status.overview(db, keys).items() if not v["ready"] and v["state"] not in ("downloading", "scanning")])
+    if not waiting:
+        return None
+    return await run_job("new instruments", lambda d, report: download_new(client, waiting, report))
+
+
+async def index_update(client, now: datetime | None = None):
+    """Keep chosen lists up to date (setting index_watch, e.g. ["nifty500", "fno"]): new members are added and
+    downloaded; members that left are only marked (setting index_left), never removed, since they may hold a trade."""
+    from ..data import indices
+    with SessionLocal() as db:
+        watch = [n for n in (settings_store.get(db, "index_watch") or []) if n in indices.LABELS]
+    if not watch:
+        return None
+    added: list[str] = []
+
+    async def work(db, report):
+        uni = _universe(db)
+        left = dict(settings_store.get(db, "index_left") or {})
+        notes = []
+        for name in watch:
+            try:
+                rows = indices.match(db, (await indices.members(db, name))[0], set(uni))
+            except indices.IndexListError as exc:
+                notes.append(f"{indices.LABELS[name]}: {exc}")
+                continue
+            now_keys = [r["instrument_key"] for r in rows if r["found"]]
+            before = settings_store.get(db, f"index_members:{name}") or []
+            for k in before:
+                if k not in now_keys and k in uni:
+                    left[k] = indices.LABELS[name]
+            for k in now_keys:
+                left.pop(k, None)
+                if k not in uni:
+                    uni.append(k)
+                    added.append(k)
+            settings_store.put(db, f"index_members:{name}", now_keys)
+            notes.append(f"{indices.LABELS[name]}: {len(now_keys)} members")
+        settings_store.put(db, "index_left", {k: v for k, v in left.items() if k in uni})
+        if added:
+            settings_store.put(db, "universe", uni)
+            for k in added:
+                status.mark(db, k, "queued")
+        report("; ".join(notes) + f"; {len(added)} new added")
+    job = await run_job("index update", work)
+    if added:
+        await queued_downloads(client, now)
+    return job
 
 
 async def option_snapshots(client, now: datetime | None = None):
@@ -233,6 +334,8 @@ async def health(client):
         now = data_sync.now_ist()
         db.execute(delete(Rejection).where(Rejection.ts < now - timedelta(days=90)))
         options.prune(db, now)
+        from ..sim import optioncandles
+        optioncandles.prune(db, now)
         db.commit()
         gone = await asyncio.to_thread(prune_old_zones)
         report(f"{len(gappy)} instruments repaired, {gone} old used-up zones removed, old log rows cleared")
@@ -262,4 +365,7 @@ def build(client) -> AsyncIOScheduler:
     sch.add_job(sync_and_scan, CronTrigger(day_of_week=days, hour=15, minute=40), args=[client, "end of day"], id="end of day")
     sch.add_job(option_snapshots, CronTrigger(day_of_week=days, hour="9-15", minute="3-59/5"), args=[client], id="options")
     sch.add_job(health, CronTrigger(day_of_week=days, hour=16, minute=0), args=[client], id="health")
+    sch.add_job(queued_downloads, CronTrigger(day_of_week=days, hour=15, minute=50), args=[client], id="queued downloads")
+    sch.add_job(index_update, CronTrigger(day_of_week="sat", hour=10, minute=0), args=[client], id="index update")
+    sch.add_job(queued_downloads, CronTrigger(day_of_week="sat", hour=10, minute=30), args=[client], id="weekend downloads")
     return sch

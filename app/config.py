@@ -85,6 +85,9 @@ DEFAULTS = {
     "modes": list(MODES),        # analysis modes the scanner runs
     "fiscal_year": False,
     "universe": ["NSE_INDEX|Nifty 50", "NSE_INDEX|Nifty Bank"],
+    "smart_sync_above": 150,     # a stock list longer than this: in market hours the 5-minute job downloads only active stocks
+    "index_watch": [],           # lists kept up to date every Saturday, e.g. ["nifty500", "fno"]
+    "index_left": {},            # stock key -> list it left (marked only, never removed by itself)
     "ltf_alerts_all_zones": False,   # alerts and automatic paper orders on every LTF zone, not only each mode's default (best) zone
     # NSE equity charges, used for "costs in R". Starting values only: check them against your broker's contract note.
     "nse_product": "delivery",       # delivery | intraday

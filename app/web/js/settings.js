@@ -20,12 +20,18 @@ function renderUniverse() {
   const box = $("universe");
   box.replaceChildren();
   if (!(S.universe || []).length) box.append(el("span", { class: "empty" }, "The list is empty. Find an instrument below and add it."));
+  const n = (S.universe || []).length;
+  $("universe-count").textContent = n ? `${n} in the list.${n > (S.smart_sync_above || 0) && S.smart_sync_above ? ` Smart sync is on: in market hours 5-minute candles are downloaded only for stocks with an order, a position or a price near a zone; all stocks after the close.` : ""}` : "";
+  const left = Object.entries(S.index_left || {}).filter(([k]) => (S.universe || []).includes(k));
+  $("left-index").hidden = !left.length;
+  $("left-index").textContent = left.length ? `Left their list (not removed, they may hold a trade; press × to remove): ${left.map(([k, v]) => `${S.symbols[k] || k} (${v})`).join(", ")}.` : "";
   for (const key of S.universe || []) {
     box.append(el("span", { class: "chip" }, S.symbols[key] || key, el("button", { "aria-label": `Remove ${S.symbols[key] || key}`, onclick: () => saveUniverse(S.universe.filter((k) => k !== key), `${S.symbols[key] || key} removed.`) }, "\u00d7")));
   }
 }
 async function saveUniverse(list, done) {
-  try { S = await put({ universe: list }); renderUniverse(); say(S.sync_job_id ? `${done} It is being downloaded and scanned now; see Recent jobs.` : done); loadJobs(); }
+  try { S = await put({ universe: list }); renderUniverse();
+    say(S.sync_job_id ? `${done} It is being downloaded and scanned now; see Recent jobs and the Data page.` : S.download_deferred ? `${done} The market is open, so the download starts after the close (15:50 IST). See the Data page.` : done); loadJobs(); }
   catch (e) { say(e.message, true); }
 }
 async function find() {
@@ -56,14 +62,24 @@ function showPicker(res) {
   if (res.source) parts.push("read just now from niftyindices.com");
   if (already) parts.push(`${already} already in your list`);
   if (missing.length) parts.push(`${missing.length} not found (${missing.map((r) => r.symbol).join(", ")})`);
-  $("picker-note").textContent = parts.join(", ") + ". Each new stock needs about 30 Upstox requests to download, so 50 stocks take close to an hour in the background.";
+  const fresh = res.rows.filter((r) => r.found && !r.in_list).length, hours = fresh * 25 / 950 * 0.5;
+  $("picker-note").textContent = parts.join(", ") + `. Each new stock needs about 25 Upstox requests to download: ${fresh} new ${fresh === 1 ? "stock takes" : "stocks take"} about ${hours >= 1 ? `${hours.toFixed(1)} hours` : `${Math.max(1, Math.round(hours * 60))} minutes`} in the background, stocks with options first.` +
+    (fresh > 20 ? " Added while the market is open, they download after the close (15:50 IST), so live trading keeps its Upstox calls." : "");
+  if (res.name) { $("idx-watch").checked = Boolean(res.watched); }
   countPicked();
 }
 function picked() { return [...$("picker-list").querySelectorAll("input:checked:not(:disabled)")].map((i) => i.value); }
 function countPicked() { const n = picked().length; $("pick-add").textContent = n ? `Add selected (${n})` : "Add selected"; $("pick-add").disabled = !n; }
 function setAll(on) { for (const i of $("picker-list").querySelectorAll("input:not(:disabled)")) i.checked = on; countPicked(); }
+$("idx-name").onchange = () => { $("idx-watch").checked = (S.index_watch || []).includes($("idx-name").value); };
+$("idx-watch").onchange = async () => {
+  const name = $("idx-name").value, on = $("idx-watch").checked;
+  const list = new Set(S.index_watch || []); if (on) list.add(name); else list.delete(name);
+  try { S = await put({ index_watch: [...list] }); say(on ? `${$("idx-name").selectedOptions[0].textContent} will be kept up to date every Saturday.` : "No longer kept up to date."); }
+  catch (e) { say(e.message, true); $("idx-watch").checked = !on; }
+};
 async function loadIndex() {
-  try { say("Reading the index list from niftyindices.com"); showPicker(await api(`/api/instruments/index/${$("idx-name").value}`)); $("status").textContent = ""; }
+  try { say($("idx-name").value === "fno" ? "Reading the F&O stocks from the Upstox instruments file" : "Reading the index list from niftyindices.com"); showPicker(await api(`/api/instruments/index/${$("idx-name").value}`)); $("status").textContent = ""; }
   catch (e) { $("picker").hidden = true; say(e.message, true); }
 }
 async function matchPasted() {
@@ -120,6 +136,7 @@ function renderModes() {
 
 function fill() {
   renderUniverse(); renderRules(); renderModes();
+  $("idx-watch").checked = (S.index_watch || []).includes($("idx-name").value);
   for (const k of MISC_NUM) $(k).value = S[k];
   for (const k of MISC_BOOL) $(k).checked = Boolean(S[k]);
   $("nse_product").value = S.nse_product === "intraday" ? "intraday" : "delivery";

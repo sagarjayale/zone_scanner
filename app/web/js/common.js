@@ -215,5 +215,5 @@ const ChartPopup = (() => {
 })();
 // A table whose rows are all hidden by the HTF / LTF filter says so instead of showing nothing.
 function filteredNote(tbody, cols) {
-  if (!tbody.children.length) tbody.append(el("tr", {}, el("td", { colspan: String(cols) }, "Hidden by the HTF / LTF score filter above. Set it to any to see every row.")));
+  if (!tbody.children.length) tbody.append(el("tr", {}, el("td", { colspan: String(cols) }, "Hidden by this table's HTF / LTF score filter. Set it to any to see every row.")));
 }

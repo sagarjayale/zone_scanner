@@ -16,7 +16,14 @@ INDICES = {   # name shown on the page -> constituents file on niftyindices.com
     "niftynext50": ("Nifty Next 50", "ind_niftynext50list.csv"),
     "niftybank": ("Nifty Bank", "ind_niftybanklist.csv"),
     "niftymidcap100": ("Nifty Midcap 100", "ind_niftymidcap100list.csv"),
+    "nifty100": ("Nifty 100", "ind_nifty100list.csv"),
+    "nifty200": ("Nifty 200", "ind_nifty200list.csv"),
+    "nifty500": ("Nifty 500", "ind_nifty500list.csv"),
+    "niftymidcap150": ("Nifty Midcap 150", "ind_niftymidcap150list.csv"),
+    "niftysmallcap250": ("Nifty Smallcap 250", "ind_niftysmallcap250list.csv"),
 }
+FNO = "fno"          # not an index: every NSE stock that has options, read from the Upstox instruments file
+LABELS = {**{k: v[0] for k, v in INDICES.items()}, FNO: "F&O stocks (from Upstox)"}
 HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
            "Accept": "text/csv,*/*"}
 
@@ -38,6 +45,27 @@ async def fetch_csv(name: str) -> tuple[str, str]:
     if r.status_code != 200 or "ISIN" not in r.text[:400]:
         raise IndexListError(f"niftyindices.com did not return the list (status {r.status_code}). Paste the symbols in the box below instead.")
     return r.text, url
+
+
+def fno_rows(db: Session) -> list[dict]:
+    """Every NSE stock with option contracts in the Upstox instruments file: the underlying of each stock option.
+    Example: SBIN 30 DEC 1000 CE has underlying NSE_EQ|INE062A01020, so SBIN is an F&O stock."""
+    keys = set(db.scalars(select(Instrument.underlying_key).where(Instrument.segment == "NSE_FO", Instrument.instrument_type.in_(("CE", "PE")),
+                                                                  Instrument.underlying_key.like("NSE_EQ|%")).distinct()))
+    stocks = db.scalars(select(Instrument).where(Instrument.instrument_key.in_(keys))).all() if keys else []
+    return [{"symbol": i.symbol, "isin": i.instrument_key.split("|", 1)[1], "name": i.name or "", "industry": ""}
+            for i in sorted(stocks, key=lambda i: i.symbol)]
+
+
+async def members(db: Session, name: str) -> tuple[list[dict], str | None]:
+    """The members of a list (an index from niftyindices.com, or the F&O stocks), before matching. Returns (rows, source url)."""
+    if name == FNO:
+        rows = fno_rows(db)
+        if not rows:
+            raise IndexListError("No stock options in the Upstox instruments file. Use Refresh instruments on the Data page first.")
+        return rows, None
+    text, url = await fetch_csv(name)
+    return parse_csv(text), url
 
 
 def parse_csv(text: str) -> list[dict]:

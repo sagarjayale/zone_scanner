@@ -31,7 +31,6 @@
   </div>
   <p class="status" id="status" role="status"></p>
   <div class="auto-result" id="auto-result" hidden aria-live="polite"></div>
-  <div class="filters hl-bar"><span class="lbl">Show only</span><span class="hl-filters" id="p-scores"></span></div>
   <section class="paper-view chart-popup" id="view" hidden aria-live="polite" role="dialog" aria-modal="true" aria-labelledby="view-title">
     <div class="head"><h2 id="view-title"></h2><span class="spacer"></span><span id="view-actions"></span><button class="btn" id="view-close" aria-label="Close the chart">✕ Close</button></div>
     <div class="body">
@@ -39,16 +38,16 @@
       <div id="view-detail"></div>
     </div>
   </section>
-  <h2>Open positions</h2>
+  <div class="head sec-head"><h2>Open positions</h2><span class="hl-filters sec-filter" id="p-scores-open" title="Show only rows with these scores"></span><span class="spacer"></span></div>
   <div class="table-wrap"><table class="board"><thead><tr><th>Instrument</th><th>Timeframe</th><th>Side</th><th>Quantity</th><th>Entry time</th><th>Entry price</th><th>Open for</th><th>Stop</th><th>Target</th><th>Trailing / locked</th><th>Price</th><th>Profit or loss</th><th></th></tr></thead><tbody id="open"></tbody></table></div>
-  <h2>Pending orders</h2>
+  <div class="head sec-head"><h2>Pending orders</h2><span class="hl-filters sec-filter" id="p-scores-pending" title="Show only rows with these scores"></span><span class="spacer"></span></div>
   <div class="near-chips" id="near-chips" role="group" aria-label="Show pending orders by how near the entry is"></div>
   <p class="hint near-help">How far the price still has to travel to the entry, in R (1 R = entry to stop): 🔴 entering now under 0.25 R,
     🟢 close up to 1 R, 🟡 between 1 and 3 R, ⚪ far beyond 3 R. The arrow and the time come from the live prices of the last
     5 minutes and are only a rough guess at the current speed. Entry type 1 fills the moment the price touches the entry
     (a gap past it at the open fills at the open); entry types 2 and 3 wait for their candles to close.</p>
   <div class="table-wrap"><table class="board"><thead><tr><th>Instrument</th><th>Distance to entry</th><th>Timeframe</th><th>Side</th><th>Quantity</th><th>Entry type</th><th>Entry</th><th>Stop</th><th>Target</th><th>Price</th><th>Placed at</th><th>Signal time</th><th></th></tr></thead><tbody id="pending"></tbody></table></div>
-  <div class="head"><h2>Closed trades</h2><span class="spacer"></span><a class="btn" id="export" href="/api/paper/export" download>Download CSV</a></div>
+  <div class="head sec-head"><h2>Closed trades</h2><span class="hl-filters sec-filter" id="p-scores-closed" title="Show only rows with these scores"></span><span class="spacer"></span><a class="btn" id="export" href="/api/paper/export" download>Download CSV</a></div>
   <div class="table-wrap"><table class="board"><thead><tr><th>Instrument</th><th>Timeframe</th><th>Side</th><th>Quantity</th><th>Entry time</th><th>Exit time</th><th>Duration</th><th>Entry</th><th>Exit</th><th>Why</th><th>Charges</th><th>Profit or loss</th><th>Result</th><th></th></tr></thead><tbody id="closed"></tbody></table></div>
 </main>
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>

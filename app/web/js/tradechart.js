@@ -95,6 +95,7 @@ const TradeChart = (() => {
   async function show(box, trade, rangeEnd) {
     if (!chart) init(box);
     const tf = trade.timeframe, bar = BAR[tf] || 86400, intraday = bar < 86400;
+    tfNow = tf;
     const entered = trade.entry_ts ? toEpoch(trade.entry_ts) : null, exited = trade.exit_ts ? toEpoch(trade.exit_ts) : null;
     const formed = trade.zone_created_ts ? toEpoch(trade.zone_created_ts) : (entered ?? Date.now() / 1000);
     const pad = bar * (intraday ? 240 : 45);        // intraday bars only fill a quarter of the day, so the padding is wider
@@ -117,5 +118,21 @@ const TradeChart = (() => {
     chart.timeScale().setVisibleLogicalRange({ from: Math.max(i0, 0) - Math.max(span * 0.6, 20), to: (i1 < 0 ? bars.length : i1) + Math.max(span * 0.6, 20) });
     return bars.length;
   }
-  return { show };
+  // One live price on the stock chart: the forming candle grows, or the next one starts (intraday and daily
+  // charts; longer candles only update the last one). `t` is the round's IST time as epoch, as toEpoch reads it.
+  let tfNow = null;
+  function tick(price, t) {
+    if (!chart || !bars.length || !(price > 0) || !tfNow) return;
+    const sec = BAR[tfNow] || 86400, last = bars[bars.length - 1];
+    let start;
+    if (sec < 86400) { const open = Math.floor(t / 86400) * 86400 + 9 * 3600 + 15 * 60; start = t < open ? null : open + Math.floor((t - open) / sec) * sec; }
+    else if (sec === 86400) start = Math.floor(t / 86400) * 86400;
+    else start = t < last.time + sec ? last.time : null;
+    if (start == null || start < last.time) return;
+    let b;
+    if (start === last.time) { b = last; b.high = Math.max(b.high, price); b.low = Math.min(b.low, price); b.close = price; }
+    else { b = { time: start, open: price, high: price, low: price, close: price }; bars.push(b); }
+    series.update({ ...b });
+  }
+  return { show, tick, setTf: (tf) => { tfNow = tf; } };
 })();

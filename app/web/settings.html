@@ -25,11 +25,18 @@
   <h2>Stock list</h2>
   <p class="lede">Instruments the scanner syncs and scans. A new one is downloaded and scanned in the background.</p>
   <div class="chips" id="universe"></div>
+  <p class="hint" id="universe-count"></p>
+  <p class="hint warn" id="left-index" hidden></p>
   <div class="filters"><input type="text" id="find" placeholder="RELIANCE" aria-label="Find an instrument by symbol or name"><button class="btn" id="find-go">Find</button></div>
   <div class="chips" id="found"></div>
   <div class="filters">
-    <label>Add from an index <select id="idx-name"><option value="nifty50">Nifty 50</option><option value="niftybank">Nifty Bank</option><option value="niftynext50">Nifty Next 50</option><option value="niftymidcap100">Nifty Midcap 100</option></select></label>
+    <label>Add from an index <select id="idx-name">
+      <optgroup label="Indices (niftyindices.com)"><option value="nifty50">Nifty 50</option><option value="niftynext50">Nifty Next 50</option><option value="niftybank">Nifty Bank</option>
+        <option value="nifty100">Nifty 100</option><option value="nifty200">Nifty 200</option><option value="nifty500">Nifty 500</option>
+        <option value="niftymidcap100">Nifty Midcap 100</option><option value="niftymidcap150">Nifty Midcap 150</option><option value="niftysmallcap250">Nifty Smallcap 250</option></optgroup>
+      <optgroup label="Upstox"><option value="fno">F&amp;O stocks (have options)</option></optgroup></select></label>
     <button class="btn" id="idx-load">Show its stocks</button>
+    <label class="check" title="Every Saturday 10:00 IST: new members are added and downloaded; members that left are only marked"><input type="checkbox" id="idx-watch"> Keep this list up to date</label>
   </div>
   <div class="filters">
     <input type="text" id="paste" placeholder="RELIANCE, TCS, INFY" aria-label="Symbols to add, separated by commas or spaces" style="flex:1;min-width:260px">

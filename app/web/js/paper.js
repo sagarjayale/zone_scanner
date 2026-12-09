@@ -43,15 +43,15 @@ function ladderBar(L) {
 // "Entry type 1, signal 03 Nov 10:45" under the entry time.
 const entryLine = (t) => [ENTRY_TEXT[t.entry_type] || "", t.signal_ts ? `signal ${stamp(t.signal_ts)}` : ""].filter(Boolean).join(", ");
 
+// One HTF / LTF score filter per table, each remembered in this browser.
 const SCORES_KEY = "zoneScanner.paper.scores";
-const scoreF = () => htfLtfValues(SCORES_KEY);
-const keepRow = (x) => passesHtfLtf(x.htf_score, x.ltf_score, scoreF());
+const keepIn = (part) => (x) => passesHtfLtf(x.htf_score, x.ltf_score, htfLtfValues(`${SCORES_KEY}.${part}`));
 const scoreSub = (x) => (x.htf_score == null && x.ltf_score == null ? "" : el("span", { class: "sub" }, scorePair(x.htf_score, x.ltf_score)));
 
 function renderOpen() {
   const open = $("open"); open.replaceChildren();
   if (!data.open.length) open.append(el("tr", {}, el("td", { colspan: "13" }, "No open positions. An entry type 1 order becomes a position when the live price reaches its entry; an entry type 2 or 3 order when its candles have closed.")));
-  for (const t of data.open.filter(keepRow)) {
+  for (const t of data.open.filter(keepIn("open"))) {
     const p = priceOf(t), pnl = livePnl(t), zone = t.kind !== "option", old = fromClose(t);
     const stop = zone ? el("input", { class: "edit", type: "number", step: String(t.tick || 0.05), value: tickPrice(t.stop, t.tick), "aria-label": "Stop" }) : "";
     const target = zone ? el("input", { class: "edit", type: "number", step: String(t.tick || 0.05), value: tickPrice(t.target, t.tick), "aria-label": "Target" }) : "";
@@ -86,7 +86,7 @@ function renderOpen() {
 
 function renderPending() {
   const now = Date.now(), closedMarket = data.market_open === false;
-  const rows = data.pending.filter(keepRow).map((o) => {
+  const rows = data.pending.filter(keepIn("pending")).map((o) => {
     const p = priceOf(o), old = fromClose(o);
     const d = entryDistance(o, p);
     const sp = old ? { kind: "closed", text: closeLabel(o) } : closedMarket ? { kind: "closed", text: "market closed" } : entrySpeed(o, history[o.instrument_key], now);
@@ -139,7 +139,7 @@ function render() {
   const closed = $("closed"); closed.replaceChildren();
   if (!data.closed.length) closed.append(el("tr", {}, el("td", { colspan: "14" }, "No closed trades yet.")));
   const why = { stop: "Stop", trail: "Trailing stop", target: "Target", manual: "Closed by you" };
-  for (const t of data.closed.filter(keepRow)) {
+  for (const t of data.closed.filter(keepIn("closed"))) {
     closed.append(el("tr", {}, el("td", {}, t.symbol), el("td", {}, t.kind === "option" ? "" : tfText(t.mode, t.timeframe), t.kind === "option" ? "" : scoreSub(t)), el("td", {}, sideTag(t)),
       el("td", { class: "num" }, String(t.quantity)),
       el("td", { class: "when" }, stamp(t.fill_ts), t.kind === "option" ? "" : el("span", { class: "sub" }, entryLine(t))), el("td", { class: "when" }, stamp(t.exit_ts)),
@@ -162,7 +162,7 @@ async function enterNow(o) {
 }
 
 // ---- chart view of one order or trade -------------------------------------------
-let viewing = null;
+let viewing = null, viewingKey = null;   // viewingKey: the stock whose chart moves with live prices
 function kvList(pairs) { const dl = el("dl", { class: "kv" }); for (const [k, v] of pairs) if (v !== null && v !== undefined && v !== "") dl.append(el("dt", {}, k), el("dd", {}, String(v))); return dl; }
 // The trailing stop a position was filled with, and where it stands.
 function trailText(st) {
@@ -176,7 +176,7 @@ async function showView(ref, scroll = true) {
   const box = $("view");
   box.hidden = false;
   if (scroll) $("view-detail").replaceChildren(el("p", { class: "empty" }, "Loading"));
-  if (scroll) ChartPopup.opened(box, () => { viewing = null; });
+  if (scroll) ChartPopup.opened(box, () => { viewing = null; viewingKey = null; });
   let d;
   try { d = await api(`/api/paper/detail?${ref.order_id ? "order_id=" + ref.order_id : "trade_id=" + ref.trade_id}`); }
   catch (e) { $("view-detail").replaceChildren(el("p", { class: "empty" }, `Could not load it. ${e.message}`)); return; }
@@ -213,6 +213,7 @@ async function showView(ref, scroll = true) {
   chartBox.hidden = d.kind === "option" || !(t || o).timeframe;
   if (chartBox.hidden) { $("view-detail").append(el("p", { class: "empty" }, "No chart for option positions: the app does not store option candles.")); return; }
   try {
+    viewingKey = d.exit_ts || (t && t.exit_ts) ? null : d.instrument_key;
     await TradeChart.show(chartBox, { instrument_key: d.instrument_key, timeframe: (t || o).timeframe, side,
       zone_created_ts: z ? (z.base_start_ts || z.created_ts) : null, zone_proximal: z ? z.proximal : null, zone_distal: z ? z.distal : null,
       entry_ts: t ? t.fill_ts : null, exit_ts: t ? t.exit_ts : null, entry: t ? t.fill_price : o.entry, stop: lead.stop, target: lead.target,
@@ -236,7 +237,7 @@ async function saveAuto() {
       paper_auto_min_score: Number($("auto-score").value), paper_auto_min_htf: Number($("auto-htf").value) }) }));
 }
 $("auto").onchange = saveAuto; $("auto-score").onchange = saveAuto; $("auto-htf").onchange = saveAuto;
-htfLtfSelects($("p-scores"), SCORES_KEY, () => { if (summary) render(); });
+for (const part of ["open", "pending", "closed"]) htfLtfSelects($(`p-scores-${part}`), `${SCORES_KEY}.${part}`, () => { if (summary) render(); });
 $("auto-closed").onchange = () => act($("auto-closed").checked ? "Automatic orders will also be placed after a scan while the market is closed." : "Automatic orders only in market hours.",
   () => api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paper_auto_closed: $("auto-closed").checked }) }));
 // "Place automatic orders now": from the last saved scan. Shows what was placed and why the others were skipped.
@@ -261,7 +262,7 @@ let reloadTimer = null;
 const reloadSoon = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => load().catch(() => {}), 1000); };   // many events: one reload
 function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/live`);
-  ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.type === "prices") { Object.assign(prices, m.data); const t = Date.now(); for (const o of data.pending) trackPrice(history, o.instrument_key, prices[o.instrument_key], t); if (summary) render(); } else if (m.type === "paper" || m.type === "scan") reloadSoon(); };
+  ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.type === "prices") { Object.assign(prices, m.data); if (viewing && !$("view").hidden && viewingKey && m.data[viewingKey] != null) TradeChart.tick(m.data[viewingKey], toEpoch(m.time)); const t = Date.now(); for (const o of data.pending) trackPrice(history, o.instrument_key, prices[o.instrument_key], t); if (summary) render(); } else if (m.type === "paper" || m.type === "scan") reloadSoon(); };
   ws.onclose = () => setTimeout(connect, 3000);
 }
 setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 30000);    // market open or closed, and anything the price feed missed

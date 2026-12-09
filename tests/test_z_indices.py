@@ -54,7 +54,7 @@ def test_index_and_paste_apis(monkeypatch):
         assert sum(r["found"] for r in res["rows"]) == 4 and sum(r["in_list"] for r in res["rows"]) == 1
         blocked = c.get("/api/instruments/index/niftybank")
         assert blocked.status_code == 502 and "Paste the symbols" in blocked.json()["detail"]
-        assert c.get("/api/instruments/index/nothing").status_code == 502
+        assert c.get("/api/instruments/index/nothing").status_code == 400
         pasted = c.post("/api/instruments/match", json={"text": "gammamot, NOPE"}).json()
         assert [(r["symbol"], r["found"]) for r in pasted["rows"]] == [("GAMMAMOT", True), ("NOPE", False)]
         assert c.post("/api/instruments/match", json={"text": "  "}).status_code == 400

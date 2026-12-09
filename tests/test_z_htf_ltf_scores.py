@@ -105,13 +105,13 @@ def test_pages_have_the_score_filters_and_the_chart_popup():
         assert 'id="f-ltf"' in eye and "HTF score" in eye
         assert 'id="f-scores"' in c.get("/premium").text
         p = c.get("/paper").text
-        assert 'id="auto-htf"' in p and 'id="p-scores"' in p and 'class="paper-view chart-popup"' in p and 'aria-modal="true"' in p
+        assert 'id="auto-htf"' in p and 'id="p-scores-open"' in p and 'class="paper-view chart-popup"' in p and 'aria-modal="true"' in p
         o = c.get("/option-paper").text
-        assert 'id="opt_auto_min_htf"' in o and 'id="o-scores"' in o and 'id="view-chart"' in o and "tradechart.js" in o
+        assert 'id="opt_auto_min_htf"' in o and 'id="o-scores-closed"' in o and 'id="view-chart"' in o and "tradechart.js" in o
         common = c.get("/static/js/common.js").text
         assert "const ChartPopup" in common and "function passesHtfLtf" in common and 'e.key === "Escape"' in common
         js = c.get("/static/js/optionpaper.js").text
-        assert "/api/option-paper/${id}/detail" in js and "TradeChart.show" in js and "opt_auto_min_htf" in js and "keepRow" in js
+        assert "/api/option-paper/${id}/detail" in js and "TradeChart.show" in js and "opt_auto_min_htf" in js and "keepIn" in js
         pj = c.get("/static/js/paper.js").text
-        assert "paper_auto_min_htf" in pj and "ChartPopup.opened" in pj and "keepRow" in pj
+        assert "paper_auto_min_htf" in pj and "ChartPopup.opened" in pj and "keepIn" in pj
         assert ".chart-popup.open" in c.get("/static/css/app.css").text

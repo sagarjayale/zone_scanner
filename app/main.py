@@ -613,14 +613,14 @@ def rejections(symbol: str | None = None, timeframe: str | None = None, limit: i
 
 # ---------------------------------------------------------------- settings (2)
 HIDDEN_KEYS = {"access_token", "token_time", "telegram_token"}   # never returned by the API
-READ_ONLY_KEYS = {"symbols", "telegram_configured", "sync_job_id", "ready", "status", "engine_rules", "rules_reset_pending"}   # computed values, ignored if sent back
+READ_ONLY_KEYS = {"index_left", "symbols", "telegram_configured", "sync_job_id", "ready", "status", "engine_rules", "rules_reset_pending"}   # computed values, ignored if sent back
 
 
 @app.get("/api/settings", tags=["system"])
 def settings_get(db: Session = Depends(get_db)):
     out = dict(config.DEFAULTS)
     for s in db.scalars(select(Setting)).all():
-        if s.key not in HIDDEN_KEYS:
+        if s.key not in HIDDEN_KEYS and not s.key.startswith("index_members:"):     # saved list snapshots stay server-side
             out[s.key] = s.value
     keys = out.get("universe") or []
     names = dict(db.execute(select(Instrument.instrument_key, Instrument.symbol).where(Instrument.instrument_key.in_(keys))).all())
@@ -749,6 +749,19 @@ async def settings_put(values: dict = Body(...), db: Session = Depends(get_db)):
     for k in ("skip_reaction_zones", "check_next_htf", "paper_auto_closed"):
         if k in values and not isinstance(values[k], bool):
             raise HTTPException(400, f"{k} must be true or false.")
+    if "smart_sync_above" in values:
+        try:
+            n = int(values["smart_sync_above"])
+        except (TypeError, ValueError):
+            raise HTTPException(400, "smart_sync_above must be a whole number from 0 (off) to 2000.")
+        if not 0 <= n <= 2000:
+            raise HTTPException(400, "smart_sync_above must be a whole number from 0 (off) to 2000.")
+        values["smart_sync_above"] = n
+    if "index_watch" in values:
+        w = values["index_watch"]
+        if not isinstance(w, list) or any(n not in indices.LABELS for n in w):
+            raise HTTPException(400, f"index_watch must be a list of: {', '.join(indices.LABELS)}.")
+        values["index_watch"] = sorted(set(w))
     _check_trailing(values)
     _check_option_paper(values)
     if any(k.startswith("opt_") or k in ("paper_risk_pct",) for k in values):
@@ -761,16 +774,18 @@ async def settings_put(values: dict = Body(...), db: Session = Depends(get_db)):
             continue
         settings_store.put(db, k, v)
     added = [k for k in universe(db) if k not in before]
-    job_id = None
+    job_id, deferred = None, False
     if added:
+        added = jobs.fno_first(db, added)
+        later = len(added) > jobs.BIG_ADD and live.market_open(data_sync.now_ist())
         for key in added:
             if not status.overview(db, [key])[key]["ready"]:
-                status.mark(db, key, "queued")
-
-        async def work(d, report):
-            await jobs.each_instrument(added, lambda key: jobs.prepare(client, key), report, "new instruments ready")
-        job_id = start_job("new instruments", work)
-    return {**settings_get(db), "sync_job_id": job_id}
+                status.mark(db, key, "queued", "waits for the market close (15:50)" if later else None)
+        if later:
+            deferred = True        # a big list downloads after the close, so the day's candle calls stay with live trading
+        else:
+            job_id = start_job("new instruments", lambda d, report: jobs.download_new(client, added, report))
+    return {**settings_get(db), "sync_job_id": job_id, "download_deferred": deferred}
 
 
 @app.get("/api/instruments/search", tags=["system"])
@@ -785,16 +800,38 @@ def instruments_search(q: str = Query(..., min_length=2), db: Session = Depends(
 
 @app.get("/api/instruments/index/{name}", tags=["system"])
 async def instruments_index(name: str, db: Session = Depends(get_db)):
-    """Current members of an index (nifty50, niftynext50, niftybank, niftymidcap100), read from the official
-    NSE Indices file and matched to Upstox instruments, ready to add to the stock list."""
+    """Current members of an index (Nifty 50, Next 50, Bank, Midcap 100, Nifty 100, 200, 500, Midcap 150, Smallcap 250),
+    read from the official NSE Indices file, or "fno": every stock with options in the Upstox instruments file.
+    Matched to Upstox instruments, ready to add to the stock list."""
     if not db.scalar(select(func.count()).select_from(Instrument)):
         raise HTTPException(400, "The instruments file has not been downloaded yet. Use Refresh instruments on the Data page first.")
+    if name not in indices.LABELS:
+        raise HTTPException(400, f"Unknown list. Choose one of: {', '.join(indices.LABELS)}.")
     try:
-        text, url = await indices.fetch_csv(name)
+        wanted, url = await indices.members(db, name)
     except indices.IndexListError as exc:
         raise HTTPException(502, str(exc))
-    rows = indices.match(db, indices.parse_csv(text), set(universe(db)))
-    return {"index": indices.INDICES[name][0], "source": url, "count": len(rows), "rows": rows}
+    rows = indices.match(db, wanted, set(universe(db)))
+    watch = list(settings_store.get(db, "index_watch") or [])
+    return {"index": indices.LABELS[name], "name": name, "source": url, "count": len(rows), "rows": rows, "watched": name in watch}
+
+
+@app.get("/api/instruments/progress", tags=["system"])
+def instruments_progress(db: Session = Depends(get_db)):
+    """How far the download of new stocks has got: stocks never ready yet, by state, and a rough time left
+    (about 25 Upstox calls per new stock, at the app's cap of 950 candle calls per 30 minutes)."""
+    keys = universe(db)
+    view = status.overview(db, keys)
+    counts: dict[str, int] = {}
+    for v in view.values():
+        if not v["ready"]:
+            counts[v["state"]] = counts.get(v["state"], 0) + 1
+    waiting = sum(counts.values())
+    minutes = round(waiting * jobs.CALLS_PER_NEW_STOCK / jobs.CANDLE_CALLS_PER_30M * 30) if waiting else 0
+    left = settings_store.get(db, "index_left") or {}
+    return {"total": len(keys), "ready": len(keys) - waiting, "waiting": waiting, "states": counts, "minutes_left": minutes,
+            "deferred": any(not v["ready"] and v["state"] == "queued" and "15:50" in (v["detail"] or "") for v in view.values()),
+            "left_index": {k: v for k, v in left.items() if k in set(keys)}}
 
 
 @app.post("/api/instruments/match", tags=["system"])
@@ -803,8 +840,8 @@ def instruments_match(text: str = Body(..., embed=True), db: Session = Depends(g
     wanted = indices.parse_pasted(text)
     if not wanted:
         raise HTTPException(400, "Type or paste at least one symbol.")
-    if len(wanted) > 300:
-        raise HTTPException(400, "That is more than 300 symbols. Add them in smaller groups.")
+    if len(wanted) > 600:
+        raise HTTPException(400, "That is more than 600 symbols. Add them in smaller groups.")
     rows = indices.match(db, wanted, set(universe(db)))
     return {"index": "Pasted symbols", "source": None, "count": len(rows), "rows": rows}
 
@@ -1134,6 +1171,20 @@ def option_paper_detail(trade_id: int, db: Session = Depends(get_db)):
     zone = None if z is None else {"timeframe": z.timeframe, "side": z.side, "pattern": z.pattern, "proximal": z.proximal, "distal": z.distal,
                                    "created_ts": z.created_ts, "base_start_ts": getattr(z, "base_start_ts", None), "status": z.status}
     return {"trade": v, "zone": zone, "price": live.state["prices"].get(t.underlying_key), "premium": live.state["prices"].get(t.option_key)}
+
+
+@app.get("/api/option-paper/{trade_id}/candles", tags=["option paper"])
+async def option_paper_candles(trade_id: int, tf: str = "5m", db: Session = Depends(get_db)):
+    """The traded option's own real candles (1m, 5m or 15m) for the chart popup, with the forming candle last.
+    Fetched from Upstox only when the chart is opened, then saved; an expired contract needs Upstox Plus."""
+    t = db.get(OptionPaperTrade, trade_id)
+    if t is None:
+        raise HTTPException(404, "No such option order or position.")
+    from .sim import optioncandles
+    out = await optioncandles.candles(db, client, t, tf, data_sync.now_ist())
+    out["premium"] = live.state["prices"].get(t.option_key)
+    out["option_key"] = t.option_key
+    return out
 
 
 @app.post("/api/option-paper/place", tags=["option paper"])
