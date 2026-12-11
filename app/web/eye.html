@@ -19,8 +19,8 @@
   <h1 class="eye-title">GTF EYE Stock Scanner</h1>
   <div class="eye-groups">
     <div class="eye-group"><div class="toggle" id="t-criteria" role="group" aria-label="Criteria">
-      <button data-v="approaching">Approaching</button><button data-v="inzone">In zone / Reacting</button></div>
-      <span class="eye-cap">Select criteria</span></div>
+      <button data-v="approaching">Approaching</button><button data-v="in_zone">In zone</button><button data-v="reacting">Reacting</button></div>
+      <span class="eye-cap">Select criteria (one or more)</span></div>
     <div class="eye-group"><div class="toggle" id="t-side" role="group" aria-label="Zone type">
       <button data-v="demand">Demand</button><button data-v="supply">Supply</button></div>
       <span class="eye-cap">Select zone type</span></div>
@@ -30,6 +30,7 @@
   </div>
   <div class="eye-tfs" id="t-mode" role="group" aria-label="Zone timeframe"></div>
   <div class="filters eye-more">
+    <label>Zone freshness <select id="f-fresh" aria-label="Which zones count"></select></label>
     <label>Stocks <select id="f-group" aria-label="Which stocks to show"></select></label>
     <label>HTF score <select id="f-score"><option value="0">Any</option><option value="5">5 or more</option><option value="6">6 or more</option><option value="7">7 or more</option><option value="8">8</option></select></label>
     <label>LTF score <select id="f-ltf"><option value="0">Any</option><option value="5">5 or more</option><option value="6">6 or more</option><option value="7">7 or more</option><option value="8">8 or more</option><option value="9">9</option></select></label>

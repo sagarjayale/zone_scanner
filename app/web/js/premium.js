@@ -23,6 +23,7 @@
   $("f-side").onchange = () => { prefs.side = $("f-side").value; savePrefs(KEY, prefs); render(); };
   $("f-measure").value = prefs.measure;
   $("f-measure").onchange = () => { prefs.measure = $("f-measure").value; savePrefs(KEY, prefs); render(); };
+  buildFreshnessSelect($("f-fresh"), () => { data = null; render(); loader.load(prefs.mode); });
   buildGroupSelect($("f-group"));
   $("f-group").onchange = () => { saveGroup($("f-group").value); render(); };
   const SCORES = "zoneScanner.premium.scores";
@@ -70,7 +71,7 @@
     if (!shown.length) cards.append(el("p", { class: "lede" }, "No stock matches right now."));
     $("s-line").textContent = line + ". Click a stock to open its chart." + waitingText(data);
     $("help").textContent = prefs.pick === "reacting"
-      ? `Reacting: one of the last ${data.react_candles} closed ${TF_LABEL[data.frames[0]].toLowerCase()} candles touched an active zone and the price is now back outside it, moving away (above a demand zone, below a supply zone), not yet more than ${data.react_max_r} zone heights away. Only zones tested at most ${data.max_tests}× before, as for trading.`
+      ? `Reacting: one of the last ${data.react_candles} closed ${TF_LABEL[data.frames[0]].toLowerCase()} candles touched an active zone and the price is now back outside it, moving away (above a demand zone, below a supply zone), not yet more than ${data.react_max_r} zone heights away. ${FRESH_HELP[data.freshness] || ""}`
       : prefs.measure === "iv"
         ? "IV percentile: the share of the last 252 stored days on which the at-the-money IV was lower than today. It comes from the option snapshots the Options page stores, so a stock needs options and enough stored days. Each card also shows the nearest zone of the mode."
         : "ATR %: the average true range of the last 14 daily candles as a % of the price. Every stock has it. Each card also shows the nearest zone of the mode.";

@@ -287,27 +287,31 @@ async def _store_eye_missing(keys: list[str]) -> None:
             _EYE_BUILDING.discard(key)
 
 
-def _eye_board(mode: str) -> tuple[dict, list[str]]:
+def _eye_board(mode: str, freshness: str = "fresh") -> tuple[dict, list[str]]:
     with SessionLocal() as db:
         keys = status.ready_keys(db, universe(db))
         approach = float(settings_store.get(db, "approach_pct") or 1.0)
         th = settings_store.thresholds(db, config.MODES[mode][0])
-        rows, missing = eye.scan(db, keys, mode, live.state["prices"], approach, th)
-        return {"mode": mode, "frames": list(config.MODES[mode]), "approach_pct": approach, "react_candles": eye.REACT_CANDLES,
+        rows, missing = eye.scan(db, keys, mode, live.state["prices"], approach, th, freshness)
+        return {"mode": mode, "freshness": freshness, "frames": list(config.MODES[mode]), "approach_pct": approach, "react_candles": eye.REACT_CANDLES,
                 "react_max_r": eye.REACT_MAX_R, "max_tests": int(th["max_wick_tests"]), "rows": rows,
                 "waiting": len(missing)}, missing
 
 
 @app.get("/api/eye", tags=["scan"])
-async def eye_list(mode: str = "DAILY"):
+async def eye_list(mode: str = "DAILY", freshness: str = "fresh"):
     """GTF EYE and Premium pages: for every stock of the list, where the price stands against its HTF demand and
     supply zones of the mode (in the zone, reacting from it, approaching it), its daily ATR %, its at-the-money IV and
     IV percentile when it has options, and the saved GTF signal. Read from the rows each scan saves, in one query; only
-    the live price is applied here. Stocks with no saved row yet are counted in "waiting" and saved in the background."""
+    the live price is applied here. Stocks with no saved row yet are counted in "waiting" and saved in the background.
+    freshness: which zones count, by the tests they had before the touch going on or just made: fresh (none: the
+    zones the GTF location uses, until this touch), tested (at most 1) or all (any active zone)."""
     mode = mode.upper()
     if mode not in eye.EYE_MODES:
         raise HTTPException(400, f"mode must be one of {list(eye.EYE_MODES)}")
-    board, missing = await asyncio.to_thread(_eye_board, mode)
+    if freshness not in eye.FRESHNESS:
+        raise HTTPException(400, f"freshness must be one of {list(eye.FRESHNESS)}")
+    board, missing = await asyncio.to_thread(_eye_board, mode, freshness)
     new = [k for k in missing if k not in _EYE_BUILDING]
     if new:
         _EYE_BUILDING.update(new)
@@ -712,6 +716,10 @@ async def settings_put(values: dict = Body(...), db: Session = Depends(get_db)):
     """Save thresholds, the stock list (key 'universe'), per-timeframe overrides (key 'thresholds:<tf>'),
     paper trading settings, or the Telegram bot token and chat id. Instruments new to the stock list are
     synced and scanned in the background."""
+    if "location_price" in values and values["location_price"] not in ("cmp", "close"):
+        raise HTTPException(400, "location_price must be 'cmp' or 'close'.")
+    if "trend_running_candle" in values and not isinstance(values["trend_running_candle"], bool):
+        raise HTTPException(400, "trend_running_candle must be true or false.")
     if "direction_rule" in values and values["direction_rule"] not in ("location", "trend"):
         raise HTTPException(400, "direction_rule must be 'location' or 'trend'.")
     if "marking_rule" in values and values["marking_rule"] not in ("scanner", "pdf"):
@@ -1398,7 +1406,8 @@ def live_feed():
     last = f["last_poll"]
     return {"now": now, "market_open": live.market_open(now), "last_poll": last, "error": f["error"],
             "age_s": round((now - last).total_seconds()) if last else None, "stale": f["stale"], "pages": len(live.hub.clients),
-            "phase": f.get("phase"), "db_skipped": f.get("db_skipped", 0), "api_calls": {g: t.used() for g, t in client.throttles.items()}}
+            "phase": f.get("phase"), "db_skipped": f.get("db_skipped", 0), "api_calls": {g: t.used() for g, t in client.throttles.items()},
+            "location": live.state.get("location")}
 
 
 @app.get("/api/live/status", tags=["live"])

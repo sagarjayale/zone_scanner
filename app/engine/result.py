@@ -12,7 +12,7 @@ from .. import settings_store
 from ..config import MODES, TIMEFRAMES
 from ..data.sync import load_candles, now_ist
 from ..models import ModeResult, TradePlan, Zone
-from . import confirm, costs, gtf, plan, window
+from . import confirm, costs, gtf, locprice, plan, window
 from .contact import contacts
 from .core import ema_series
 from .lifecycle import ACTIVE
@@ -66,11 +66,18 @@ def build(db: Session, key: str, mode: str, cmp: float | None = None) -> dict:
         return out
     closes = bars["close"].to_numpy(dtype=float)
     last = bars.iloc[-1]
-    price = float(cmp) if cmp else float(last["close"])
-    out["cmp"], out["as_of"] = price, last["ts"].isoformat()
-    ema = (float(ema_series(closes, int(th["ema_period"]))[-1]), float(ema_series(closes, int(th.get("ema_period_2") or 50))[-1]))
     as_of = last["ts"].to_pydatetime()
-    ctx = plan.mode_context(db, key, mode, price, as_of)
+    if cmp:
+        loc = {"price": float(cmp), "source": "given", "ts": None}
+    else:          # the CMP: live price, else the newest 5 minute close, else this last closed LTF candle
+        loc = locprice.current(db, key, float(last["close"]), as_of, ltf)
+    price = loc["price"]
+    out["cmp"], out["as_of"] = price, last["ts"].isoformat()
+    out["cmp_source"], out["cmp_ts"] = loc["source"], loc["ts"].isoformat() if loc["ts"] else None
+    out["ltf_close"] = float(last["close"])
+    ema = (float(ema_series(closes, int(th["ema_period"]))[-1]), float(ema_series(closes, int(th.get("ema_period_2") or 50))[-1]))
+    ctx = plan.mode_context(db, key, mode, price, as_of, loc["ts"] if loc["source"] in ("live", "5m") else None)
+    out["running"] = ctx.get("running")
     th_htf = settings_store.thresholds(db, htf)
     out.update(market_state=ctx["market_state"], curve=ctx["curve"], htf_trend=ctx["htf_trend"], itf_trend=ctx["itf_trend"],
                itf_reason=ctx["itf_reason"], trade_side=ctx["side"], demand_zone=zone_card(ctx["demand"], th_htf),

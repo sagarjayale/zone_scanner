@@ -14,7 +14,7 @@ from ..config import MODES, TIMEFRAMES
 from ..data.resample import close_time
 from ..data.sync import load_candles
 from ..models import TradePlan, Zone, ZoneEvent
-from . import gtf, window
+from . import gtf, locprice, window
 from .contact import contacts
 from .lifecycle import ACTIVE, counted_tests
 from .score import entry_kind, htf_score, ltf_score
@@ -29,9 +29,11 @@ def current_plan(db: Session, zone_id: int, mode: str | None = None) -> TradePla
     return next((p for p in rows if p.status == "pending"), rows[0] if rows else None)
 
 
-def mode_context(db: Session, key: str, mode: str, cmp: float, as_of=None) -> dict:
+def mode_context(db: Session, key: str, mode: str, cmp: float, as_of=None, cmp_ts=None) -> dict:
     """HTF zones, curve, both trends and the trade side for one instrument and mode, from stored data.
-    as_of (the date of the last candle) sets scanner.py's history windows; without it every stored zone is used."""
+    as_of (the date of the last candle) sets scanner.py's history windows; without it every stored zone is used.
+    cmp is the price the location is read at (the CMP, see locprice); cmp_ts is when that price was true: when it
+    falls in a candle that is still running on the HTF or ITF, that running candle counts in the trend."""
     htf, itf, _ = MODES[mode]
     th = settings_store.thresholds(db, htf)
     zones = db.scalars(select(Zone).where(Zone.instrument_key == key, Zone.timeframe == htf, Zone.status.in_(ACTIVE))).all()
@@ -42,7 +44,10 @@ def mode_context(db: Session, key: str, mode: str, cmp: float, as_of=None) -> di
         htf_bars = htf_bars[htf_bars["ts"] >= h_from]
     if i_from is not None and not itf_bars.empty:
         itf_bars = itf_bars[itf_bars["ts"] >= i_from]
-    ctx = gtf.context(zones, htf_bars["close"].to_numpy(dtype=float), itf_bars["close"].to_numpy(dtype=float), cmp, th)
+    running = (locprice.running(htf_bars["ts"].iloc[-1].to_pydatetime() if not htf_bars.empty else None, htf, cmp_ts),
+               locprice.running(itf_bars["ts"].iloc[-1].to_pydatetime() if not itf_bars.empty else None, itf, cmp_ts))
+    ctx = gtf.context(zones, htf_bars["close"].to_numpy(dtype=float), itf_bars["close"].to_numpy(dtype=float), cmp, th, running)
+    ctx["running"] = {"htf": running[0], "itf": running[1]}
     up = gtf.next_htf(mode)
     if th.get("check_next_htf") and up:        # GTF PDF p.30: the fresh zones one timeframe above the HTF
         above = db.scalars(select(Zone).where(Zone.instrument_key == key, Zone.timeframe == up, Zone.status.in_(ACTIVE))).all()
@@ -54,7 +59,8 @@ def context_summary(ctx: dict, mode: str, th: dict) -> dict:
     htf, itf, ltf = MODES[mode]
     return {"mode": mode, "htf": htf, "itf": itf, "ltf": ltf, "market_state": ctx["market_state"], "curve": ctx["curve"],
             "htf_trend": ctx["htf_trend"], "itf_trend": ctx["itf_trend"], "itf_reason": ctx["itf_reason"], "side": ctx["side"],
-            "demand": gtf.zone_brief(ctx["demand"], th), "supply": gtf.zone_brief(ctx["supply"], th)}
+            "demand": gtf.zone_brief(ctx["demand"], th), "supply": gtf.zone_brief(ctx["supply"], th),
+            "cmp": ctx.get("cmp"), "cmp_source": ctx.get("cmp_source"), "cmp_ts": ctx.get("cmp_ts"), "running": ctx.get("running")}
 
 
 def record_entry(db: Session, zone_id: int, kind: str, price: float, ts: datetime, distal: float, th: dict, side: str) -> None:
@@ -87,10 +93,12 @@ def refresh(db: Session, key: str, tf: str, snap: dict, th: dict, now: datetime)
     enabled = settings_store.get(db, "modes") or list(MODES)
     for mode in (m for m in MODES if m in enabled and MODES[m][2] == tf):
         as_of = snap["times"][-1] if len(snap["times"]) else None
-        ctx = mode_context(db, key, mode, snap["cmp"], as_of)
+        loc = snap.get("loc") or {"price": snap["cmp"], "source": "close", "ts": None}
+        ctx = mode_context(db, key, mode, loc["price"], as_of, loc["ts"] if loc["source"] != "close" else None)
+        ctx.update(cmp=loc["price"], cmp_source=loc["source"], cmp_ts=loc["ts"].isoformat() if loc["ts"] else None)
         summary = context_summary(ctx, mode, th)
         keep: set[int] = set()
-        for rank, (z, total, label) in enumerate(gtf.candidates(window.keep(active, window.start(mode, tf, as_of, th)), ctx, snap["cmp"], snap["ema"], th)):
+        for rank, (z, total, label) in enumerate(gtf.candidates(window.keep(active, window.start(mode, tf, as_of, th)), ctx, loc["price"], snap["ema"], th)):
             kind = entry_kind(total, th)
             if kind is None:             # a trade score below 5 is not traded
                 continue
@@ -106,8 +114,8 @@ def refresh(db: Session, key: str, tf: str, snap: dict, th: dict, now: datetime)
                  "target": float(entry + sign * th["target_rr"] * abs(entry - z.distal)),
                  "target_source": "fixed", "reward_risk": float(th["target_rr"])}
             hz = ctx["htf_zone"]       # this mode's HTF zone: checked against the timeframes above it
-            touch = {"ltf": contacts(z, higher, snap["cmp"], th),
-                     "htf": contacts(hz, higher, snap["cmp"], th, above_tf=MODES[mode][0]) if hz is not None else []}
+            touch = {"ltf": contacts(z, higher, loc["price"], th),
+                     "htf": contacts(hz, higher, loc["price"], th, above_tf=MODES[mode][0]) if hz is not None else []}
             fields = dict(mode=mode, plans=plans, context={**summary, "score": total, "label": label}, zone_state=state,
                           trend=ctx["itf_trend"], allowed=True, location_pos=None, grade=None, shared=touch, entry_type=kind,
                           is_default=rank == 0)

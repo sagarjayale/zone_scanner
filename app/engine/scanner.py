@@ -20,7 +20,7 @@ from ..data.resample import close_time
 from ..data.sync import get_state, load_candles, now_ist
 from ..db import SessionLocal
 from ..models import Rejection, TradePlan, Zone, ZoneEvent
-from . import eye, plan
+from . import eye, locprice, plan
 from .core import TimeframeEngine
 from .lifecycle import ACTIVE
 
@@ -119,6 +119,8 @@ def scan_timeframe(db: Session, key: str, tf: str, now: datetime | None = None, 
     st.last_scanned_ts = eng.ts[-1]
     db.flush()
     snap = {"cmp": float(eng.c[-1]), "low": float(eng.l[-1]), "high": float(eng.h[-1]), "ema": eng.emas(len(eng) - 1), "times": eng.ts}
+    # the location (nearest HTF zones, curve, side) is read at the current price; the zones stay on closed candles
+    snap["loc"] = locprice.current(db, key, snap["cmp"], eng.ts[-1], tf, now)
     plan.refresh(db, key, tf, snap, th, now)
     db.commit()
     return stats
@@ -130,9 +132,20 @@ def scan_symbol(db: Session, key: str, timeframes: list[str] | None = None, now:
     return [scan_timeframe(db, key, tf, now, force) for tf in TIMEFRAMES if not timeframes or tf in timeframes]
 
 
-def scan_key(key: str, force: bool = True, now: datetime | None = None, timeframes: list[str] | None = None) -> list[dict]:
+def scan_key(key: str, force: bool = True, now: datetime | None = None, timeframes: list[str] | None = None,
+             live_hint: tuple | None = None) -> list[dict]:
     """Scan one instrument with its own database session, then rebuild its saved results.
-    Meant for asyncio.to_thread, so the pages stay responsive."""
+    Meant for asyncio.to_thread, so the pages stay responsive. live_hint: (price, time) of the stock's live price,
+    handed over by the main process (a worker process has no live prices of its own)."""
+    if live_hint:
+        locprice.HINT[key] = live_hint
+    try:
+        return _scan_key(key, force, now, timeframes)
+    finally:
+        locprice.HINT.pop(key, None)
+
+
+def _scan_key(key: str, force: bool, now: datetime | None, timeframes: list[str] | None) -> list[dict]:
     from . import result            # here, not at the top: result imports plan, which this module also uses
     with SCAN_LOCK, SessionLocal() as db:
         stats = scan_symbol(db, key, timeframes, now, force)

@@ -75,7 +75,8 @@ async def call(key: str, fn, *args):
 
 async def scan(key: str, force: bool = True, now: datetime | None = None, timeframes: list[str] | None = None) -> list[dict]:
     """scanner.scan_key for one stock, in a worker process (or a thread when there are no workers)."""
-    return await call(key, scanner.scan_key, key, force, now, timeframes)
+    from ..engine import locprice
+    return await call(key, scanner.scan_key, key, force, now, timeframes, locprice.hint(key))
 
 
 async def map_heavy(fn, calls: list[tuple]) -> list:

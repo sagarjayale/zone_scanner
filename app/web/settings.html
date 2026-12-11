@@ -87,7 +87,18 @@
         <option value="location">Location beats trend: near demand buys, near supply sells, the ITF decides only in equilibrium</option>
         <option value="trend">The ITF trend: up buys, down sells, the curve only blocks the two extremes</option>
       </select></div>
+    <div><label class="lbl" for="location_price">Location (nearest HTF zones, curve, side) is read at</label>
+      <select id="location_price">
+        <option value="cmp">The current price (CMP): live in market hours, else the newest 5 minute close; rechecked every 5 minutes</option>
+        <option value="close">The last closed LTF candle (the old way)</option>
+      </select></div>
+    <div><label class="lbl" for="trend_running_candle">HTF and ITF trends</label>
+      <select id="trend_running_candle">
+        <option value="on">Include the running candle (its close = the CMP)</option>
+        <option value="off">Closed candles only</option>
+      </select></div>
   </div>
+  <p class="hint">Zones are always marked and tested on closed candles only. The running candle is shown on the charts and counts only through the CMP.</p>
   <div class="form">
     <div><label class="lbl" for="itf_rule">ITF trend: the slope must pass</label>
       <select id="itf_rule"><option value="pct">A share of price (scanner.py)</option><option value="atr">A share of the stock's average candle move</option></select></div>

@@ -132,7 +132,9 @@ def check(db: Session, key: str, mode: str, scan_date: date, cost_pct: float = 0
     i_closes = i_df["close"].to_numpy(dtype=float)[i_ok]
     h_closes = [c for t, c in zip(h_eng.ts[:hi], h_eng.c[:hi]) if h_from is None or t >= h_from]
     price = float(eng.c[cut])
-    ctx = gtf.context(window.keep(h_eng.active, h_from), np.array(h_closes, dtype=float), i_closes, price, th)
+    i_last = [t.to_pydatetime() for t, ok in zip(i_df["ts"], i_ok) if ok]
+    run = (hi > 0 and close_time(h_eng.ts[hi - 1], htf) < t_close, bool(i_last) and close_time(i_last[-1], itf) < t_close)
+    ctx = gtf.context(window.keep(h_eng.active, h_from), np.array(h_closes, dtype=float), i_closes, price, th, run)
     up = gtf.next_htf(mode)
     if th.get("check_next_htf") and up:          # GTF PDF p.30: the fresh zones one timeframe above, as of the scan date
         u_df = load_candles(db, key, up)

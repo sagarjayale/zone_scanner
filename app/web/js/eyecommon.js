@@ -10,7 +10,30 @@ function loadPrefs(key, defaults) {
 }
 function savePrefs(key, prefs) { try { localStorage.setItem(key, JSON.stringify(prefs)); } catch (e) { /* storage not available */ } }
 
-// Loads /api/eye for a mode. A load still running is never doubled; a later mode wins over an earlier one.
+// Zone freshness filter: which zones count, by the tests they had before the touch going on or just made.
+const FRESHNESS = [["fresh", "Fresh only (same zones as the Chart)"], ["tested", "Tested 1× allowed"], ["all", "All active zones"]];
+const FRESH_KEY = "zoneScanner.eyeFreshness";
+function loadFreshness() { try { const v = localStorage.getItem(FRESH_KEY); return FRESHNESS.some(([k]) => k === v) ? v : "fresh"; } catch (e) { return "fresh"; } }
+function saveFreshness(v) { try { localStorage.setItem(FRESH_KEY, v); } catch (e) { /* storage not available */ } }
+function buildFreshnessSelect(sel, onChange) {
+  sel.replaceChildren(...FRESHNESS.map(([k, label]) => el("option", { value: k }, label)));
+  sel.value = loadFreshness();
+  sel.onchange = () => { saveFreshness(sel.value); onChange(); };
+}
+const FRESH_HELP = {
+  fresh: "Fresh only: zones no candle had touched before this touch, the same zones the Chart and Dashboard use (FIRST TOUCH: fresh until this one).",
+  tested: "Tested 1× allowed: also zones touched once before (weaker, watch only).",
+  all: "All active zones: any zone not used up, however often it was touched.",
+};
+const BADGE = { fresh: ["FRESH · GTF zone", "fresh"], first: ["FIRST TOUCH · was fresh", "first"] };
+function badgeOf(z) {
+  if (!z || !z.badge) return null;
+  const [text, cls] = BADGE[z.badge] || [`TESTED ${z.tests_before}× · watch only`, "tested"];
+  return el("span", { class: `eye-badge ${cls}` }, text);
+}
+
+// Loads /api/eye for a mode (with the page's zone freshness filter). A load still running is never doubled; a later
+// mode wins over an earlier one.
 function eyeLoader(onData, onError) {
   let busy = false, wanted = null, timer = null;
   async function load(mode) {
@@ -20,7 +43,7 @@ function eyeLoader(onData, onError) {
     try {
       while (wanted) {
         const m = wanted; wanted = null;
-        const data = await api(`/api/eye?mode=${encodeURIComponent(m)}`);
+        const data = await api(`/api/eye?mode=${encodeURIComponent(m)}&freshness=${loadFreshness()}`);
         if (!wanted) onData(data);
         if (data.waiting) setTimeout(() => { if (!wanted) load(m); }, 5000);   // stocks still being prepared: look again soon
       }
@@ -52,7 +75,10 @@ function stockCard(r, mode, z, extra) {
   if (extra) lines.push(el("span", { class: "eye-extra" }, extra));
   if (z) {
     lines.push(el("span", { class: "eye-zone" }, `${z.pattern ? z.pattern + " " : ""}${fmtPrice(z.proximal)} – ${fmtPrice(z.distal)}`));
-    lines.push(el("span", { class: "eye-score" }, `score ${z.score}` + (z.touches ? `, tested ${z.touches}×` : ", fresh")));
+    lines.push(el("span", { class: "eye-score" }, `score ${z.score}` + (z.touches ? `, tested ${z.touches}×` : ", fresh")
+      + (z.state === "reacting" && z.touched_ago ? ` · touched ${z.touched_ago === 1 ? "on the last candle" : `${z.touched_ago} candles ago`}` : "")));
+    const b = badgeOf(z);
+    if (b) lines.push(b);
   }
   const title = z ? `${r.symbol}: ${side} zone ${fmtPrice(z.proximal)} to ${fmtPrice(z.distal)}, ${STATE_TEXT[z.state] || "away from it"}. Open the chart.`
                   : `${r.symbol}: open the chart.`;

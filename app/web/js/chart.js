@@ -297,6 +297,7 @@ function outcomeMarkers(r) {
   return out;
 }
 
+const CMP_SRC = { live: "live price", "5m": "newest 5 minute close", close: "last closed candle", given: "given" };
 // The panel beside the chart: everything the mode's result says about this stock.
 function renderResult() {
   const r = state.result, box = $("result-panel");
@@ -306,7 +307,8 @@ function renderResult() {
   const plan = (p) => (!p ? "not available" : p.entry == null ? p.note : `${fmtPrice(p.entry)}, ${fmtPrice(p.stoploss)}, ${fmtPrice(p.target)}${p.triggered ? " (entered)" : " (waiting)"}`);
   const taken = (k) => (s[k] && s[k].entry_type === s.primary_entry ? " (taken at this score)" : "");
   const head = el("p", { class: "big " + (s.signal === "BUY" ? "demand-t" : s.signal === "SELL" ? "supply-t" : "") }, s.signal === "BUY" ? "Buy" : s.signal === "SELL" ? "Sell" : "No trade");
-  const rows = [["Mode", modeText(r.mode)], ["Price", r.cmp == null ? "none" : fmtPrice(r.cmp)], ["Curve", lower(r.curve)], ["Market state", lower(r.market_state)],
+  const rows = [["Mode", modeText(r.mode)], ["Price used for location (CMP)", r.cmp == null ? "none" : `${fmtPrice(r.cmp)} (${CMP_SRC[r.cmp_source] || "last close"}${r.cmp_ts ? ` ${String(r.cmp_ts).replace("T", " ").slice(0, 16)}` : ""})`],
+    ["Running candle in the trends", !r.running ? "no" : [r.running.htf ? `${TF_LABEL[r.htf]} yes` : `${TF_LABEL[r.htf]} no`, r.running.itf ? `${TF_LABEL[r.itf]} yes` : `${TF_LABEL[r.itf]} no`].join(", ")], ["Curve", lower(r.curve)], ["Market state", lower(r.market_state)],
     ["HTF trend", lower(r.htf_trend)], [`ITF trend (${TF_LABEL[r.itf]})`, lower(r.itf_trend)],
     ["Side decided by", (r.direction_rule || "location") === "location" && r.market_state === "NORMAL" && ["VERY LOW", "LOW", "HIGH", "VERY HIGH"].includes(r.curve) ? "the curve (location beats trend)" : r.market_state && r.market_state !== "NORMAL" ? "the expansion rule" : "the ITF trend"], [`${TF_LABEL[r.htf]} demand`, zl(r.demand_zone)], [`${TF_LABEL[r.htf]} supply`, zl(r.supply_zone)]];
   if (r.ltf_zone) rows.push([`${TF_LABEL[r.ltf]} entry zone`, zl(r.ltf_zone)], ["State", lower(r.zone_state)],

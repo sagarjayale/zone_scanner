@@ -78,8 +78,77 @@ def _tests_before(z) -> int:
     return max(int(z.touches or 0) - (1 if getattr(z, "in_visit", False) else 0), 0)
 
 
+# Zone freshness filter of the GTF EYE and Premium pages: tests the zone may have had BEFORE the touch going on now
+# (in zone) or the one just made (reacting). fresh: none, the same zones the GTF location uses until this touch.
+FRESHNESS = {"fresh": 0, "tested": 1, "all": None}
+_LEGACY = object()
+
+
+def _touch_info(z, candles: list, demand: bool) -> tuple[int, int, int | None]:
+    """From the last closed candles (oldest first): how many after the zone formed reached its proximal line, how many
+    of the latest ones did in a row, and how many candles ago the latest touch was (1 = the last closed candle)."""
+    after = [c for c in candles if len(c) < 4 or z.created_ts is None or c[3] > z.created_ts]
+    flags = [(c[1] <= z.proximal) if demand else (c[0] >= z.proximal) for c in after]
+    trail = 0
+    for f in reversed(flags):
+        if not f:
+            break
+        trail += 1
+    ago = next((i + 1 for i, f in enumerate(reversed(flags)) if f), None)
+    return sum(flags), trail, ago
+
+
+def _badge(card: dict, before: int) -> dict:
+    """fresh: never touched (the zone the GTF location uses) · first: fresh until this touch · tested: touched before."""
+    card["tests_before"] = before
+    card["badge"] = "fresh" if card["touches"] == 0 else "first" if before == 0 else "tested"
+    return card
+
+
 def side_view(zones: list, side: str, price: float, candles: list[tuple[float, float, float]], approach_pct: float,
-              max_tests: int | None = None, th: dict | None = None) -> dict | None:
+              max_tests: int | None = None, th: dict | None = None, before_limit=_LEGACY) -> dict | None:
+    if before_limit is not _LEGACY:
+        return _side_view(zones, side, price, candles, approach_pct, before_limit, th)
+    return _side_view_legacy(zones, side, price, candles, approach_pct, max_tests, th)
+
+
+def _side_view(zones: list, side: str, price: float, candles: list, approach_pct: float, limit: int | None,
+               th: dict | None) -> dict | None:
+    """Where the price stands against the zones of one side, with the zone freshness filter: a zone counts only when
+    the tests it had before the touch going on (in zone) or just made (reacting) are at most `limit` (None: any).
+    Each card says how fresh its zone is (badge) and, when reacting, how many candles ago it was touched."""
+    zs = [z for z in zones if z.side == side]
+    if not zs or not price:
+        return None
+    demand = side == "demand"
+    ok = lambda before: limit is None or before <= limit
+    info = {id(z): _touch_info(z, candles[-REACT_CANDLES:], demand) for z in zs}
+    inside = [z for z in zs if min(z.proximal, z.distal) <= price <= max(z.proximal, z.distal)
+              and ok(int(z.touches or 0) - info[id(z)][1])]
+    if inside:
+        z = max(inside, key=lambda z: (float(z.score or 0), z.created_ts or datetime.min))
+        return _badge(_card(z, price, "in_zone", th), int(z.touches or 0) - info[id(z)][1])
+    out = sorted((z for z in zs if (z.proximal < price if demand else z.proximal > price)),
+                 key=lambda z: abs(price - float(z.proximal)))
+    for z in out:
+        n, _, ago = info[id(z)]
+        height = abs(float(z.proximal) - float(z.distal))
+        before = int(z.touches or 0) - n
+        if n and height > 0 and abs(price - float(z.proximal)) <= REACT_MAX_R * height and ok(before):
+            card = _badge(_card(z, price, "reacting", th), before)
+            card["reaction_r"], card["touched_ago"] = round(abs(price - float(z.proximal)) / height, 2), ago
+            return card
+    out = [z for z in out if ok(int(z.touches or 0))]
+    if not out:
+        return None
+    card = _badge(_card(out[0], price, None, th), int(out[0].touches or 0))
+    if card["distance_pct"] <= float(approach_pct or 0):
+        card["state"] = "approaching"
+    return card
+
+
+def _side_view_legacy(zones: list, side: str, price: float, candles: list[tuple[float, float, float]], approach_pct: float,
+                      max_tests: int | None = None, th: dict | None = None) -> dict | None:
     """Where the price stands against the zones of one side. candles: (high, low, close) of the last closed HTF candles,
     oldest first, optionally with the candle's open time as a 4th item. th: the HTF thresholds, for the zone score. max_tests: zones tested more often than this are left out (None: no limit).
     Returns the zone card with its state, or None when the stock has no usable zone of that side."""
@@ -179,11 +248,16 @@ def store(db: Session, key: str, now: datetime | None = None) -> None:
     db.commit()
 
 
-def scan(db: Session, keys: list[str], mode: str, prices: dict, approach_pct: float, th: dict | None = None) -> tuple[list[dict], list[str]]:
+def scan(db: Session, keys: list[str], mode: str, prices: dict, approach_pct: float, th: dict | None = None,
+         freshness: str | None = None) -> tuple[list[dict], list[str]]:
     """One row per stock with its demand and supply view, ATR %, IV and the GTF signal of the saved scan, read from the
     saved EYE rows in one query; only the live price is applied here. th: the thresholds of the mode's HTF (max_wick_tests
     for which zones count). Returns the rows and the stocks that have no saved row yet (they are saved in the background)."""
     max_tests = int(th["max_wick_tests"]) if th and th.get("max_wick_tests") is not None else None
+    if freshness in FRESHNESS:         # the page's zone freshness filter
+        view = lambda zs, sd, p, cs: side_view(zs, sd, p, cs, approach_pct, before_limit=FRESHNESS[freshness])
+    else:                              # the old rule: the max_wick_tests setting
+        view = lambda zs, sd, p, cs: side_view(zs, sd, p, cs, approach_pct, max_tests)
     if not keys:
         return [], []
     names = dict(db.execute(select(Instrument.instrument_key, Instrument.symbol).where(Instrument.instrument_key.in_(keys))).all())
@@ -204,6 +278,6 @@ def scan(db: Session, keys: list[str], mode: str, prices: dict, approach_pct: fl
                      "atr_pct": h.get("atr_pct"), "atm_iv": h.get("atm_iv"), "iv_pct": h.get("iv_pct"), "signal": h.get("signal"),
                      "signal_score": h.get("signal_score"), "entry": h.get("entry"), "stoploss": h.get("stoploss"), "target": h.get("target"),
                      "ltf_score": h.get("ltf_score", h.get("signal_score")), "ltf_side": h.get("ltf_side"),
-                     "demand": side_view(zones, "demand", price, candles, approach_pct, max_tests),
-                     "supply": side_view(zones, "supply", price, candles, approach_pct, max_tests)})
+                     "demand": view(zones, "demand", price, candles),
+                     "supply": view(zones, "supply", price, candles)})
     return rows, missing

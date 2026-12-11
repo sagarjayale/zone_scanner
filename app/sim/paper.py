@@ -221,8 +221,11 @@ def _refresh_order(db: Session, order: PaperOrder) -> bool:
     z, p = db.get(Zone, order.zone_id), current_plan(db, order.zone_id, first.mode if first else None)
     if first is not None and first.status == "triggered":
         return True                    # its own plan was entered: the order is about to be filled, whatever came after
-    if not z or z.status not in ACTIVE or not p or p.status == "cancelled":
+    if not z or z.status not in ACTIVE or not p:
         order.status, order.note = "cancelled", f"zone {z.status if z else 'removed'}"
+        return False
+    if p.status == "cancelled":            # the zone is still there, but the setup no longer qualifies (side or location changed)
+        order.status, order.note = "cancelled", "plan withdrawn: the side or location changed at the current price"
         return False
     if p.status == "pending" and (p.entry, p.stop, p.target, p.entry_type or "TYPE_1") != (order.entry, order.stop, order.target, order.entry_type or "TYPE_1"):
         order.plan_id, order.entry, order.stop, order.target = p.id, p.entry, p.stop, p.target   # the plan got a new version

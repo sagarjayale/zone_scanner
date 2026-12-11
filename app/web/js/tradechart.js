@@ -104,6 +104,18 @@ const TradeChart = (() => {
     const rows = await api(`/api/candles/${encodeURIComponent(trade.instrument_key)}?tf=${tf}&start=${iso(formed - pad)}${end}&limit=4000`);
     bars = rows.map((c) => ({ time: toEpoch(c.ts), open: c.open, high: c.high, low: c.low, close: c.close }));
     series.setData(bars);
+    forming = null;
+    if (exited == null) {         // a live trade or order: the running candle too, drawn faded (never used for zones)
+      try {
+        const f = (await api(`/api/forming/${encodeURIComponent(trade.instrument_key)}?tf=${tf}`)).candle;
+        const ft = f ? toEpoch(f.ts) : null;
+        if (f && (!bars.length || ft > bars[bars.length - 1].time)) {
+          forming = { time: ft, open: f.open, high: f.high, low: f.low, close: f.close };
+          bars.push(forming);
+          series.update(faded(forming));
+        }
+      } catch (e) { /* the chart works without it */ }
+    }
     for (const l of lines) series.removePriceLine(l);
     const add = (price, color) => series.createPriceLine({ price, title: "", color, lineVisible: false, axisLabelVisible: true });
     lines = [add(trade.entry, C.brass), add(trade.stop, C.supply), add(trade.target, C.demand)];
@@ -118,21 +130,27 @@ const TradeChart = (() => {
     chart.timeScale().setVisibleLogicalRange({ from: Math.max(i0, 0) - Math.max(span * 0.6, 20), to: (i1 < 0 ? bars.length : i1) + Math.max(span * 0.6, 20) });
     return bars.length;
   }
-  // One live price on the stock chart: the forming candle grows, or the next one starts (intraday and daily
-  // charts; longer candles only update the last one). `t` is the round's IST time as epoch, as toEpoch reads it.
-  let tfNow = null;
+  // One live price on the stock chart: the running candle grows, or the next one starts. A closed candle is never
+  // changed. For a week or longer the running candle comes from the server (show), and ticks only move it.
+  // `t` is the round's IST time as epoch, as toEpoch reads it.
+  let tfNow = null, forming = null;
+  const faded = (b) => ({ ...b, color: "rgba(160,174,192,0.45)", wickColor: "rgba(160,174,192,0.8)", borderColor: "rgba(160,174,192,0.9)" });
   function tick(price, t) {
     if (!chart || !bars.length || !(price > 0) || !tfNow) return;
     const sec = BAR[tfNow] || 86400, last = bars[bars.length - 1];
     let start;
     if (sec < 86400) { const open = Math.floor(t / 86400) * 86400 + 9 * 3600 + 15 * 60; start = t < open ? null : open + Math.floor((t - open) / sec) * sec; }
     else if (sec === 86400) start = Math.floor(t / 86400) * 86400;
-    else start = t < last.time + sec ? last.time : null;
+    else start = forming ? forming.time : null;
     if (start == null || start < last.time) return;
-    let b;
-    if (start === last.time) { b = last; b.high = Math.max(b.high, price); b.low = Math.min(b.low, price); b.close = price; }
-    else { b = { time: start, open: price, high: price, low: price, close: price }; bars.push(b); }
-    series.update({ ...b });
+    if (start === last.time) {
+      if (last !== forming) return;                        // a closed candle: left as it is
+      last.high = Math.max(last.high, price); last.low = Math.min(last.low, price); last.close = price;
+    } else {
+      forming = { time: start, open: price, high: price, low: price, close: price };
+      bars.push(forming);
+    }
+    series.update(faded(forming));
   }
   return { show, tick, setTf: (tf) => { tfNow = tf; } };
 })();

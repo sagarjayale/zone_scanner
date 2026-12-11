@@ -141,6 +141,8 @@ function fill() {
   for (const k of MISC_BOOL) $(k).checked = Boolean(S[k]);
   $("nse_product").value = S.nse_product === "intraday" ? "intraday" : "delivery";
   $("direction_rule").value = S.direction_rule || "location";
+  $("location_price").value = S.location_price === "close" ? "close" : "cmp";
+  $("trend_running_candle").value = S.trend_running_candle === false ? "off" : "on";
   $("entry_23").value = S.entry_23 === "TYPE_2" ? "TYPE_2" : "TYPE_3";
   $("marking_rule").value = S.marking_rule === "pdf" ? "pdf" : "scanner";
   $("zone_history").value = S.zone_history === "all" ? "all" : "scanner";
@@ -174,6 +176,7 @@ $("modes-save").onclick = async () => {
 $("rule-save").onclick = async () => {
   try {
     S = await put({ direction_rule: $("direction_rule").value, itf_rule: $("itf_rule").value,
+      location_price: $("location_price").value, trend_running_candle: $("trend_running_candle").value === "on",
       itf_slope_pct: Number($("itf_slope_pct").value) || 0.05, itf_atr_mult: Number($("itf_atr_mult").value) || 0.1 }); fill();
     await post("/api/scan/run", { symbols: "all" });       // plans and results are rebuilt under the rule just saved
     say("Rule saved. Every stock is being rescanned now; see Recent jobs."); loadJobs();

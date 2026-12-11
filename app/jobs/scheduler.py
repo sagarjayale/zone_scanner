@@ -251,6 +251,34 @@ async def bar_close(client, now: datetime | None = None):
     return await sync_and_scan(client, "bar close", closed_timeframes(now), retry_if_late=True, now=now, force=False, smart=True)
 
 
+async def location_recheck(client=None, now: datetime | None = None):
+    """Every 5 minutes in market hours: replan the stocks whose location changed at the live price (see
+    engine.location). Nothing to do when the location is read at the close, or there is no fresh live price."""
+    from ..engine import location, locprice
+    now = now or data_sync.now_ist()
+    poll = live.state.get("last_poll")
+    if not live.market_open(now) or poll is None or now - poll > locprice.LIVE_MAX_AGE:
+        return None
+    with SessionLocal() as db:
+        if not locprice.on(db):
+            return None
+        ready = set(status.ready_keys(db, _universe(db)))
+    prices = {k: v for k, v in live.state["prices"].items() if k in ready}
+
+    def work():
+        with SessionLocal() as db:
+            return location.find(db, prices, now)
+    todo = await asyncio.to_thread(work)
+    for key, tfs, why in todo:
+        try:
+            await scanpool.scan(key, True, now, tfs)
+        except Exception as exc:                  # one stock failing never stops the others
+            log.warning("location recheck %s: %s", key, exc)
+    live.state["location"] = {"time": now.isoformat(timespec="seconds"), "checked": len(prices), "replanned": len(todo),
+                              "why": [f"{k.split('|')[-1]}: {w[0]}" for k, _, w in todo[:20]]}
+    return todo
+
+
 async def queued_downloads(client, now: datetime | None = None):
     """Stocks in the list that were never downloaded (a big list added in market hours, or interrupted): download
     and scan them now. Runs after the close and on Saturday; does nothing when there are none."""
@@ -363,6 +391,7 @@ def build(client) -> AsyncIOScheduler:
     # one minute and fifteen seconds after each 5-minute bar ends, 09:21 to 15:31
     sch.add_job(bar_close, CronTrigger(day_of_week=days, hour="9-15", minute="1-59/5", second=15), args=[client], id="bar close")
     sch.add_job(sync_and_scan, CronTrigger(day_of_week=days, hour=15, minute=40), args=[client, "end of day"], id="end of day")
+    sch.add_job(location_recheck, CronTrigger(day_of_week=days, hour="9-15", minute="4-59/5", second=30), args=[client], id="location recheck")
     sch.add_job(option_snapshots, CronTrigger(day_of_week=days, hour="9-15", minute="3-59/5"), args=[client], id="options")
     sch.add_job(health, CronTrigger(day_of_week=days, hour=16, minute=0), args=[client], id="health")
     sch.add_job(queued_downloads, CronTrigger(day_of_week=days, hour=15, minute=50), args=[client], id="queued downloads")

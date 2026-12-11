@@ -118,8 +118,17 @@ def direction_filter(band: str, itf: str, rule: str = "location") -> str:
     return "NONE"
 
 
-def context(htf_zones: list, htf_closes: np.ndarray, itf_closes: np.ndarray, cmp: float, th: dict) -> dict:
-    """Everything the HTF and ITF say at this price: market state, curve, both trends and the trade side."""
+def context(htf_zones: list, htf_closes: np.ndarray, itf_closes: np.ndarray, cmp: float, th: dict,
+            running: tuple[bool, bool] = (False, False)) -> dict:
+    """Everything the HTF and ITF say at this price: market state, curve, both trends and the trade side.
+    running (htf, itf): that timeframe's candle is still running at this price. With trend_running_candle on, the
+    running candle counts in the trend with the price as its close: the last 19 closed HTF candles + the running one
+    for the HTF trend, and the closed ITF candles + the running one for the 50 SMA slope. Zones never see it."""
+    if th.get("trend_running_candle"):
+        if running[0] and len(htf_closes):
+            htf_closes = np.append(np.asarray(htf_closes, dtype=float)[-19:], float(cmp))
+        if running[1] and len(itf_closes):
+            itf_closes = np.append(np.asarray(itf_closes, dtype=float), float(cmp))
     nd, ns = nearest_zones(htf_zones, cmp, th)
     band = curve(cmp, nd, ns)
     rule = th.get("direction_rule") or "location"

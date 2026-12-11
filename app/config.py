@@ -81,6 +81,8 @@ DEFAULTS = {
     "contact_touch_pct": 0.1,    # HTF contact: zones this close (as a percentage of price) are touching
     "contact_near_pct": 1.0,     # HTF contact: zones this close are near
     "direction_rule": "location",  # location: the curve decides, the ITF only in equilibrium; trend: the ITF decides
+    "location_price": "cmp",     # cmp: nearest HTF zones, curve and side at the current price (live, else the newest 5 min close); close: at the last LTF close
+    "trend_running_candle": True,  # the running HTF and ITF candle (its close = the current price) counts in the HTF and ITF trends
     "target_rr": 2.0,            # target as a multiple of entry to stop loss, for every entry type
     "modes": list(MODES),        # analysis modes the scanner runs
     "fiscal_year": False,

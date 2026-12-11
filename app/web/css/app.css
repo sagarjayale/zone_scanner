@@ -401,3 +401,8 @@ body.popup-open { overflow: hidden; }
 .opt-popup #view-tf[hidden] { display: none; }
 @media (max-width: 900px) { .opt-popup .charts[data-tab="both"] { grid-template-columns: minmax(0, 1fr); } .opt-popup .chartbox, .opt-popup .charts[data-tab="both"] .chartbox { height: 300px; } }
 .opt-popup .view-tabs, .opt-popup #view-tf { justify-self: start; }
+/* GTF EYE / Premium: how fresh the card's zone is */
+.eye-badge { align-self: flex-start; margin-top: 4px; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; letter-spacing: .02em; border: 1px solid; }
+.eye-badge.fresh { color: var(--demand); border-color: var(--demand); background: rgba(47, 165, 139, .12); }
+.eye-badge.first { color: #5aa0e6; border-color: #5aa0e6; background: rgba(90, 160, 230, .12); }
+.eye-badge.tested { color: #d9b44a; border-color: #d9b44a; background: rgba(217, 180, 74, .12); }
