@@ -406,3 +406,9 @@ body.popup-open { overflow: hidden; }
 .eye-badge.fresh { color: var(--demand); border-color: var(--demand); background: rgba(47, 165, 139, .12); }
 .eye-badge.first { color: #5aa0e6; border-color: #5aa0e6; background: rgba(90, 160, 230, .12); }
 .eye-badge.tested { color: #d9b44a; border-color: #d9b44a; background: rgba(217, 180, 74, .12); }
+
+/* EYE: the three criteria buttons sit on one row; a zone that closed inside is flagged. Jobs: small Stop button. */
+#t-criteria { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 560px; }
+#t-criteria button { white-space: nowrap; padding: 9px 6px; }
+.eye-warn { align-self: flex-start; margin-top: 4px; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--supply, #e05d5d); border: 1px dashed currentColor; }
+.btn.small { min-height: 28px; padding: 3px 10px; font-size: 12px; }

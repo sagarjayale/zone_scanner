@@ -68,6 +68,15 @@ function chartLink(r, mode, zoneId) {
   return "/chart?" + q.toString();
 }
 
+// How often the zone was touched: this visit (candles in a row) and before it, so FIRST TOUCH never reads "tested 3×".
+function touchText(z) {
+  const visit = Number(z.visit_touches || 0), before = Number(z.tests_before ?? 0);
+  if (!z.touches) return ", fresh";
+  const now = visit ? `, touched ${visit} candle${visit === 1 ? "" : "s"} in a row (this visit)` : "";
+  const earlier = before ? `, tested ${before}× before` : visit ? ", fresh before this visit" : `, tested ${z.touches}×`;
+  return now + earlier;
+}
+
 // One stock card. z: the zone view of one side (or null), extra: a line under the price.
 function stockCard(r, mode, z, extra) {
   const side = z ? z.side : "";
@@ -75,10 +84,11 @@ function stockCard(r, mode, z, extra) {
   if (extra) lines.push(el("span", { class: "eye-extra" }, extra));
   if (z) {
     lines.push(el("span", { class: "eye-zone" }, `${z.pattern ? z.pattern + " " : ""}${fmtPrice(z.proximal)} – ${fmtPrice(z.distal)}`));
-    lines.push(el("span", { class: "eye-score" }, `score ${z.score}` + (z.touches ? `, tested ${z.touches}×` : ", fresh")
-      + (z.state === "reacting" && z.touched_ago ? ` · touched ${z.touched_ago === 1 ? "on the last candle" : `${z.touched_ago} candles ago`}` : "")));
+    lines.push(el("span", { class: "eye-score" }, `score ${z.score}` + touchText(z)
+      + (z.state === "reacting" && z.touched_ago ? ` · last touch ${z.touched_ago === 1 ? "on the last candle" : `${z.touched_ago} candles ago`}` : "")));
     const b = badgeOf(z);
     if (b) lines.push(b);
+    if (z.closed_inside) lines.push(el("span", { class: "eye-warn" }, "Closed inside: used up after this candle"));
   }
   const title = z ? `${r.symbol}: ${side} zone ${fmtPrice(z.proximal)} to ${fmtPrice(z.distal)}, ${STATE_TEXT[z.state] || "away from it"}. Open the chart.`
                   : `${r.symbol}: open the chart.`;

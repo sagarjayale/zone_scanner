@@ -24,6 +24,9 @@ with SessionLocal() as _db:      # the test database starts on the current rules
     # (test_scanner_rules.py), which switch to it where they need the database.
     settings_store.put(_db, "marking_rule", "pdf")
     settings_store.put(_db, "zone_history", "all")
+    # The body size order (on by default, strict) came later; the older tests' candles were made without it.
+    # tests/test_z_body_rule.py covers it.
+    settings_store.put(_db, "body_size_rule", "off")
 
 
 import pytest  # noqa: E402

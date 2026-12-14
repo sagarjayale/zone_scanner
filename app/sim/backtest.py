@@ -128,7 +128,8 @@ def run_one(db: Session, key: str, mode: str, start: datetime, end: datetime, op
             continue
         # the HTF / ITF candle is still running at this close when the last closed one ended before it
         run = (hi > 0 and h_close[hi - 1] < t_close, ii > 0 and i_close[ii - 1] < t_close)
-        ctx = gtf.context(h_eng.active, h_eng.c[:hi], i_closes[:ii], float(c), th, run)
+        h0 = max(0, hi - 20)                    # the HTF trend reads the last 20 closes
+        ctx = gtf.context(h_eng.active, h_eng.c[h0:hi], i_closes[:ii], float(c), th, run, htf_ts=h_eng.ts[h0:hi])
         if ctx["side"] == "NONE":
             continue
         for z, total, label in gtf.candidates(eng.active, ctx, float(c), eng.emas(i), th):

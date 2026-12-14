@@ -98,6 +98,27 @@ def _touch_info(z, candles: list, demand: bool) -> tuple[int, int, int | None]:
     return sum(flags), trail, ago
 
 
+def _visit(z, candles: list, demand: bool) -> tuple[int, bool]:
+    """This visit: how many candles in a row reached the proximal line, ending at the latest touch, and whether the
+    last closed candle closed inside the zone (between the lines: the zone is used up one candle later)."""
+    after = [c for c in candles if len(c) < 4 or z.created_ts is None or c[3] > z.created_ts]
+    flags = [(c[1] <= z.proximal) if demand else (c[0] >= z.proximal) for c in after]
+    run, started = 0, False
+    for f in reversed(flags):
+        if f:
+            run, started = run + 1, True
+        elif started:
+            break
+    lo, hi = sorted((float(z.proximal), float(z.distal)))
+    inside = bool(after) and len(after[-1]) >= 3 and lo <= float(after[-1][2]) <= hi
+    return run, inside
+
+
+def _with_visit(card: dict, z, candles: list, demand: bool) -> dict:
+    card["visit_touches"], card["closed_inside"] = _visit(z, candles, demand)
+    return card
+
+
 def _badge(card: dict, before: int) -> dict:
     """fresh: never touched (the zone the GTF location uses) · first: fresh until this touch · tested: touched before."""
     card["tests_before"] = before
@@ -127,7 +148,7 @@ def _side_view(zones: list, side: str, price: float, candles: list, approach_pct
               and ok(int(z.touches or 0) - info[id(z)][1])]
     if inside:
         z = max(inside, key=lambda z: (float(z.score or 0), z.created_ts or datetime.min))
-        return _badge(_card(z, price, "in_zone", th), int(z.touches or 0) - info[id(z)][1])
+        return _with_visit(_badge(_card(z, price, "in_zone", th), int(z.touches or 0) - info[id(z)][1]), z, candles[-REACT_CANDLES:], demand)
     out = sorted((z for z in zs if (z.proximal < price if demand else z.proximal > price)),
                  key=lambda z: abs(price - float(z.proximal)))
     for z in out:
@@ -137,7 +158,7 @@ def _side_view(zones: list, side: str, price: float, candles: list, approach_pct
         if n and height > 0 and abs(price - float(z.proximal)) <= REACT_MAX_R * height and ok(before):
             card = _badge(_card(z, price, "reacting", th), before)
             card["reaction_r"], card["touched_ago"] = round(abs(price - float(z.proximal)) / height, 2), ago
-            return card
+            return _with_visit(card, z, candles[-REACT_CANDLES:], demand)
     out = [z for z in out if ok(int(z.touches or 0))]
     if not out:
         return None

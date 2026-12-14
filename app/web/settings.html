@@ -61,6 +61,14 @@
         <option value="scanner">scanner.py v6.4: any candle as leg-in, leg-out closes beyond the leg-in close, lines from the base candles, every candle that reaches the proximal line is a test, a close inside the zone uses it up</option>
         <option value="pdf">GTF course PDF: exciting leg-in, leg-out closes beyond the whole leg-in, distal line from the leg-in or leg-out wick when it is beyond the base, gap candles, tests counted per visit</option>
       </select></div>
+    <div><label class="lbl" for="body_size_rule">Body size order of leg-in, base and leg-out (all timeframes)</label>
+      <select id="body_size_rule">
+        <option value="strict">Strict: leg-out body biggest, then leg-in, then the biggest base body (1 leg-out, 2 leg-in, 3 base)</option>
+        <option value="soft">Soft: both legs bigger than every base, and the leg-out at least the share below of the leg-in</option>
+        <option value="off">Off: each candle is judged only by its own body share (as before)</option>
+      </select></div>
+    <div><label class="lbl" for="body_soft_ratio">Soft rule: leg-out body at least this × leg-in body</label>
+      <input id="body_soft_ratio" type="number" min="0.1" max="1.5" step="0.05"></div>
     <div><label class="lbl" for="htf_zone_pick">Nearest HTF demand and supply for the curve</label>
       <select id="htf_zone_pick">
         <option value="fresh">Never tested only (GTF PDF): a zone price has come back to is skipped, the next untested one is used</option>
@@ -203,7 +211,7 @@
   <div class="actions"><button class="btn primary" id="tg-save">Save Telegram settings</button><button class="btn" id="tg-test">Send test alert</button></div>
 
   <h2>Recent jobs</h2>
-  <div class="table-wrap"><table><thead><tr><th>Job</th><th>Started</th><th>Ended</th><th>Status</th><th>Detail</th></tr></thead><tbody id="jobs"></tbody></table></div>
+  <div class="table-wrap"><table><thead><tr><th>Job</th><th>Started</th><th>Ended</th><th>Status</th><th>Detail</th><th></th></tr></thead><tbody id="jobs"></tbody></table></div>
 
   <h2>Rejection log</h2>
   <p class="lede">Zone candidates from the last 90 days that failed a rule, newest first. Use it to check the engine against your own marking.</p>

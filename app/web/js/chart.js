@@ -308,7 +308,7 @@ function renderResult() {
   const taken = (k) => (s[k] && s[k].entry_type === s.primary_entry ? " (taken at this score)" : "");
   const head = el("p", { class: "big " + (s.signal === "BUY" ? "demand-t" : s.signal === "SELL" ? "supply-t" : "") }, s.signal === "BUY" ? "Buy" : s.signal === "SELL" ? "Sell" : "No trade");
   const rows = [["Mode", modeText(r.mode)], ["Price used for location (CMP)", r.cmp == null ? "none" : `${fmtPrice(r.cmp)} (${CMP_SRC[r.cmp_source] || "last close"}${r.cmp_ts ? ` ${String(r.cmp_ts).replace("T", " ").slice(0, 16)}` : ""})`],
-    ["Running candle in the trends", !r.running ? "no" : [r.running.htf ? `${TF_LABEL[r.htf]} yes` : `${TF_LABEL[r.htf]} no`, r.running.itf ? `${TF_LABEL[r.itf]} yes` : `${TF_LABEL[r.itf]} no`].join(", ")], ["Curve", lower(r.curve)], ["Market state", lower(r.market_state)],
+    ["Running candle in the trends", !r.running ? "no" : [r.running.htf ? `${TF_LABEL[r.htf]} yes` : `${TF_LABEL[r.htf]} no`, r.running.itf ? `${TF_LABEL[r.itf]} yes` : `${TF_LABEL[r.itf]} no`].join(", ")], ["Curve", curveText(r)], ["Market state", lower(r.market_state)],
     ["HTF trend", lower(r.htf_trend)], [`ITF trend (${TF_LABEL[r.itf]})`, lower(r.itf_trend)],
     ["Side decided by", (r.direction_rule || "location") === "location" && r.market_state === "NORMAL" && ["VERY LOW", "LOW", "HIGH", "VERY HIGH"].includes(r.curve) ? "the curve (location beats trend)" : r.market_state && r.market_state !== "NORMAL" ? "the expansion rule" : "the ITF trend"], [`${TF_LABEL[r.htf]} demand`, zl(r.demand_zone)], [`${TF_LABEL[r.htf]} supply`, zl(r.supply_zone)]];
   if (r.ltf_zone) rows.push([`${TF_LABEL[r.ltf]} entry zone`, zl(r.ltf_zone)], ["State", lower(r.zone_state)],
@@ -427,6 +427,7 @@ async function loadLive() {
     } else {                 // live: candles, zones, other timeframes' zones and the saved result in one request
       const d = await api(`/api/chart/${enc(state.key)}?tf=${state.tf}&mode=${state.mode}&limit=1500&old=${$("show-old").checked}&overlays=${others.join(",")}`);
       candles = d.candles; zones = d.zones.concat(d.old); overlays = others.map((tf) => d.overlays[tf] || []); state.result = d.result;
+      state.dailyPending = d.daily_pending || null;
     }
     renderResult();
     const data = candles.map((c) => ({ time: toEpoch(c.ts), open: c.open, high: c.high, low: c.low, close: c.close }));
@@ -436,7 +437,8 @@ async function loadLive() {
     if (!state.scan) loadForming();
     state.firstTime = data.length ? data[0].time : null;
     if (!data.length) { render(); notice(`No ${TF_LABEL[state.tf]} candles stored for this instrument. Open the Data page and sync it.`); return; }
-    notice("");
+    notice(!state.scan && state.dailyPending && ["1d", "1w", "1mo", "3mo", "6mo", "1y"].includes(state.tf)
+      ? `The daily candle of ${state.dailyPending} was built from its 5-minute candles after the close (official close pending). Upstox's official candle replaces it in the 18:30 job.` : "");
     const all = zones.map((z) => ({ id: z.id, side: z.side, pattern: z.pattern, proximal: z.proximal, distal: z.distal, status: z.status, score: z.score,
       touches: z.touches, base_count: z.base_count, label: z.label, created: toEpoch(z.created_ts), ended: isOld(z) && z.updated_ts ? toEpoch(z.updated_ts) : null }));
     state.zones = all.filter((z) => !isOld(z));
@@ -456,15 +458,18 @@ async function loadLive() {
 }
 
 // ---- the candle still forming (drawn only) ------------------------------
-// During market hours the running candle of the chosen timeframe is drawn faintly and follows the live price every
-// 5 seconds. It is never stored and never used to find or test a zone. When its period ends, the chart reloads so
-// the candle that has just closed comes from the stored candles.
+// The running candle of the chosen timeframe is drawn faintly. Market open: it follows the live price every 5 seconds.
+// Market closed: the period that is not finished yet (on a weekend the month, quarter, half year, year), close = last
+// close. It is never stored and never used to find or test a zone. When its period ends, the chart reloads so the
+// candle that has just closed comes from the stored candles.
 const FORMING_MS = 5000;
 async function loadForming() {
   if (state.scan || state.replay || state.play || !state.lastBars || !state.lastBars.length) return;
   let d;
   try { d = await api(`/api/forming/${enc(state.key)}?tf=${state.tf}`); } catch (e) { return; }
   const c = d && d.candle;
+  formingClosed = !(d && d.market_open);
+  $("forming-note").textContent = !c ? "" : d.market_open ? "· live" : "· market closed, last close";
   if (!c) { if (state.forming) { state.forming = null; series.setData(state.lastBars); } return; }
   const time = toEpoch(c.ts), last = state.lastBars[state.lastBars.length - 1];
   if (time <= last.time) return;                                       // already stored as a closed candle
@@ -473,7 +478,13 @@ async function loadForming() {
     wickColor: "rgba(160,174,192,0.6)", borderColor: "rgba(160,174,192,0.8)" };
   series.update(state.forming);
 }
-setInterval(() => { if (!document.hidden && $("l-forming").checked) loadForming(); }, FORMING_MS);
+// Market closed: the running candle does not move, so it is asked for once a minute instead of every 5 seconds.
+let formingAsked = 0, formingClosed = false;
+setInterval(() => {
+  if (document.hidden || !$("l-forming").checked) return;
+  if (formingClosed && Date.now() - formingAsked < 60000) return;
+  formingAsked = Date.now(); loadForming();
+}, FORMING_MS);
 
 // ---- replay mode -------------------------------------------------------
 function replayUi(on) {
@@ -635,7 +646,7 @@ $("replay-exit").onclick = () => { if (state.play) { stopPlay(); replayUi(false)
 $("show-old").onchange = () => { if (state.replay) render(); else loadLive(); };
 $("show-demand").onchange = render; $("show-supply").onchange = render;
 for (const id of ["l-demand", "l-supply", "l-curve", "l-ltf", "l-entry", "l-stop", "l-target", "l-contact", "l-all", "l-scan", "l-scores", "l-pattern"]) $(id).onchange = render;
-$("l-forming").onchange = () => { if ($("l-forming").checked) loadForming(); else if (state.forming) { state.forming = null; series.setData(state.lastBars); } };
+$("l-forming").onchange = () => { if ($("l-forming").checked) loadForming(); else { $("forming-note").textContent = ""; if (state.forming) { state.forming = null; series.setData(state.lastBars); } } };
 buildOtherLtf($("l-other"), "zoneScanner.chartOtherLtf", () => render());
 // A scan date shows the result as it stood on that date, and replay then starts from it.
 function setScan(day) {

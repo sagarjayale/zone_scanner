@@ -136,16 +136,20 @@ def test_forming_candle_is_built_from_stored_candles_and_the_live_price(monkeypa
                                        {"ts": datetime(2026, 6, 2), "open": 92.0, "high": 98.0, "low": 91.0, "close": 97.0, "volume": 1, "oi": 0}])
         now = day.replace(hour=9, minute=37)
         c30 = forming.candle(db, key, "30m", 110.0, now)                 # 09:15 to 09:45: the four 5 min candles and the price
-        assert c30 == {"ts": "2026-06-03T09:15:00", "open": 100.0, "high": 110.0, "low": 99.0, "close": 110.0, "forming": True}
+        assert c30 == {"ts": "2026-06-03T09:15:00", "open": 100.0, "high": 110.0, "low": 99.0, "close": 110.0, "forming": True,
+                       "market_open": True}
         c5 = forming.candle(db, key, "5m", None, now)                    # 09:35: no stored candle yet, no price
         assert c5 is None
         wk = forming.candle(db, key, "1w", 96.0, now)                    # Mon 1 Jun to now: two days, today's candles, the price
         assert (wk["ts"], wk["open"], wk["high"], wk["low"], wk["close"]) == ("2026-06-01T00:00:00", 90.0, 105.0, 85.0, 96.0)
-        assert forming.candle(db, key, "1d", 96.0, day.replace(hour=16)) is None     # after the close: nothing forms
+        # After the close the day is not stored yet: its running candle comes from the stored 5 minute candles.
+        late = forming.candle(db, key, "1d", None, day.replace(hour=16), market_open=False)
+        assert (late["open"], late["high"], late["low"], late["close"], late["market_open"]) == (100.0, 105.0, 99.0, 104.0, False)
         assert forming.period_start(day.replace(hour=11, minute=20), "1h") == day.replace(hour=11, minute=15)
     with TestClient(app) as c:
         monkeypatch.setattr(live, "market_open", lambda now: False)
-        assert c.get(f"/api/forming/{key}?tf=30m").json() == {"candle": None, "market_open": False}
+        closed = c.get(f"/api/forming/{key}?tf=30m").json()        # closed: the unfinished 09:15 period, last close
+        assert closed["market_open"] is False and closed["candle"]["close"] == 104.0
         monkeypatch.setattr(live, "market_open", lambda now: True)
         monkeypatch.setattr("app.main.data_sync.now_ist", lambda: now)
         monkeypatch.setitem(live.state["prices"], key, 111.0)

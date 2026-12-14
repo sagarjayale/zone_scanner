@@ -46,7 +46,8 @@ def mode_context(db: Session, key: str, mode: str, cmp: float, as_of=None, cmp_t
         itf_bars = itf_bars[itf_bars["ts"] >= i_from]
     running = (locprice.running(htf_bars["ts"].iloc[-1].to_pydatetime() if not htf_bars.empty else None, htf, cmp_ts),
                locprice.running(itf_bars["ts"].iloc[-1].to_pydatetime() if not itf_bars.empty else None, itf, cmp_ts))
-    ctx = gtf.context(zones, htf_bars["close"].to_numpy(dtype=float), itf_bars["close"].to_numpy(dtype=float), cmp, th, running)
+    ctx = gtf.context(zones, htf_bars["close"].to_numpy(dtype=float), itf_bars["close"].to_numpy(dtype=float), cmp, th, running,
+                      htf_ts=[t.to_pydatetime() for t in htf_bars["ts"]])
     ctx["running"] = {"htf": running[0], "itf": running[1]}
     up = gtf.next_htf(mode)
     if th.get("check_next_htf") and up:        # GTF PDF p.30: the fresh zones one timeframe above the HTF

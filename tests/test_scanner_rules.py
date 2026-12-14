@@ -13,7 +13,7 @@ from app.engine.core import TimeframeEngine
 from app.engine.score import ema_inside, htf_score, ltf_score
 from tests import reference_scanner_v64 as ref
 
-TH = dict(DEFAULTS, marking_rule="scanner", zone_history="all")
+TH = dict(DEFAULTS, marking_rule="scanner", zone_history="all", body_size_rule="off")   # scanner.py has no body order
 
 
 def random_candles(seed: int, n: int = 1500) -> pd.DataFrame:

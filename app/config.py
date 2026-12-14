@@ -54,6 +54,8 @@ MODES = {
 DEFAULTS = {
     # GTF zone rules
     "base_body_pct": 50.0,       # base candle: body strictly below this share of the range
+    "body_size_rule": "strict",  # zone body sizes: strict = leg-out > leg-in > largest base; soft = both legs > base and leg-out >= 0.8 x leg-in; off
+    "body_soft_ratio": 0.8,      # soft rule: the leg-out body at least this many times the leg-in body
     "leg_body_pct": 50.0,        # explosive candle: body strictly above this share of the range
     "max_base": 6,
     "marking_rule": "scanner",   # scanner: zones found, tested and scored as scanner.py v6.4 does; pdf: as the GTF course PDF marks them

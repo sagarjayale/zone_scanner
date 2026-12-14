@@ -31,6 +31,7 @@ from .engine import eye
 from .engine import result as results
 from .jobs import scheduler as jobs
 from .jobs import scanpool
+from .jobs import runner as job_runner
 from .jobs.runner import run_job, start_job
 from .engine import scanner
 from .engine.link import ACTIVE
@@ -63,6 +64,7 @@ client = UpstoxClient(current_token)
 # GTF-4: zones found, tested, used up and scored as scanner.py v6.4 does, with its history windows (the course marking stays a setting).
 # GTF-5: the nearest HTF demand and supply must never have been tested (GTF PDF page 31); results and plans are rebuilt.
 RULES_VERSION = "GTF-5"
+ZONE_BUILD = "body-order-1"     # zones are found again once (paper kept) when this changes
 
 
 RESET_TABLES = (ModeResult, ZoneEvent, TradePlan, Zone, Rejection)   # what a change of rules clears; candles are kept
@@ -163,6 +165,13 @@ async def lifespan(app: FastAPI):
             settings_store.put(db, "rules_reset_pending", True)
             settings_store.put(db, "engine_rules", RULES_VERSION)
         rebuilt = bool(settings_store.get(db, "rules_reset_pending"))
+        left = job_runner.mark_left_over(db)
+        if left:
+            log.info("%d jobs left running by the last stop were closed as 'stopped by restart'", left)
+        # Zones built before the body size order came in are found again once, stock by stock (paper is kept).
+        body_rebuild = not rebuilt and settings_store.get(db, "zones_built_with") != ZONE_BUILD
+        if rebuilt:
+            settings_store.put(db, "zones_built_with", ZONE_BUILD)
         status.adopt_existing(db, list(settings_store.get(db, "universe") or []))
     sched = None
     if os.getenv("SCHEDULER_ENABLED", "1") == "1":   # set to 0 to run the pages and APIs without the schedule
@@ -172,6 +181,8 @@ async def lifespan(app: FastAPI):
     app.state.scheduler = sched
     if rebuilt:     # the zones were cleared for the new rules: find them again right away, nothing waits for it
         asyncio.get_running_loop().create_task(rescan_all())
+    elif body_rebuild and os.getenv("SCHEDULER_ENABLED", "1") == "1":
+        asyncio.get_running_loop().create_task(rebuild_after_upgrade())
     if sched and not rebuilt:   # zones used up long ago are cleared in the background (not while the rebuild empties the tables)
         asyncio.get_running_loop().create_task(asyncio.to_thread(jobs.prune_old_zones))
     asyncio.get_running_loop().create_task(asyncio.to_thread(_fill_counts))   # once: candle counts for the Data page
@@ -456,21 +467,24 @@ def chart_data(symbol: str, tf: str = "1d", mode: str = "MONTHLY", limit: int = 
     if result and mode.upper() in config.MODES:
         names = dict(db.execute(select(Instrument.instrument_key, Instrument.symbol).where(Instrument.instrument_key == key)).all())
         res = _result_row(db, key, mode.upper(), names)
-    return {"instrument_key": key, "candles": df.to_dict("records"), "zones": active, "old": used, "overlays": extra, "result": res}
+    pending = data_sync.provisional_day(db, key)
+    return {"instrument_key": key, "candles": df.to_dict("records"), "zones": active, "old": used, "overlays": extra, "result": res,
+            "daily_pending": pending.isoformat() if pending else None}   # that day's daily candle: official close pending
 
 
 @app.get("/api/forming/{symbol:path}", tags=["data"])
 def forming_candle(symbol: str, tf: str = "1d", db: Session = Depends(get_db)):
-    """The candle still forming on this timeframe, from the stored 5 minute candles of the period and the live price.
-    For drawing only: it is never stored and never used to find or test a zone. None when the market is closed."""
+    """The running candle of this timeframe, for drawing only: never stored, never used to find or test a zone.
+    Market open: the stored 5 minute candles of the period and the live price. Market closed: the period of the last
+    trading day when it is not finished (on a weekend the month, quarter, half year, year), close = last close."""
     if tf not in config.TIMEFRAMES:
         raise HTTPException(400, f"timeframe must be one of {config.TIMEFRAMES}")
     key = resolve(db, symbol)
     now = data_sync.now_ist()
-    if not live.market_open(now):
-        return {"candle": None, "market_open": False}
-    c = forming.candle(db, key, tf, live.state["prices"].get(key), now, bool(settings_store.get(db, "fiscal_year")))
-    return {"candle": c, "market_open": True}
+    is_open = live.market_open(now)
+    c = forming.candle(db, key, tf, live.state["prices"].get(key) if is_open else None, now,
+                       bool(settings_store.get(db, "fiscal_year")), market_open=is_open)
+    return {"candle": c, "market_open": is_open}
 
 
 @app.post("/api/instruments/refresh", tags=["data"])
@@ -722,6 +736,16 @@ async def settings_put(values: dict = Body(...), db: Session = Depends(get_db)):
         raise HTTPException(400, "trend_running_candle must be true or false.")
     if "direction_rule" in values and values["direction_rule"] not in ("location", "trend"):
         raise HTTPException(400, "direction_rule must be 'location' or 'trend'.")
+    if "body_size_rule" in values and values["body_size_rule"] not in ("strict", "soft", "off"):
+        raise HTTPException(400, "body_size_rule must be 'strict', 'soft' or 'off'.")
+    if "body_soft_ratio" in values:
+        try:
+            ratio = float(values["body_soft_ratio"])
+        except (TypeError, ValueError):
+            ratio = -1
+        if not 0 < ratio <= 1.5:
+            raise HTTPException(400, "body_soft_ratio must be a number above 0 and at most 1.5 (0.8 = leg-out at least 80% of leg-in).")
+        values["body_soft_ratio"] = ratio
     if "marking_rule" in values and values["marking_rule"] not in ("scanner", "pdf"):
         raise HTTPException(400, "marking_rule must be 'scanner' or 'pdf'.")
     if "nse_product" in values and values["nse_product"] not in ("delivery", "intraday"):
@@ -856,7 +880,26 @@ def instruments_match(text: str = Body(..., embed=True), db: Session = Depends(g
 
 @app.get("/api/jobs", tags=["system"])
 def jobs_list(limit: int = Query(30, le=200), db: Session = Depends(get_db)):
-    return [row(j) for j in db.scalars(select(Job).order_by(Job.id.desc()).limit(limit)).all()]
+    live_ids = set(job_runner.RUNNING.values())
+    return [{**row(j), "can_stop": j.id in live_ids, "stopping": j.id in job_runner.STOP}
+            for j in db.scalars(select(Job).order_by(Job.id.desc()).limit(limit)).all()]
+
+
+@app.post("/api/jobs/{job_id}/stop", tags=["system"])
+def job_stop(job_id: int, db: Session = Depends(get_db)):
+    """Ask a running job to stop. It finishes the instruments already in progress and starts no more;
+    what was done is kept. Backtests have their own Cancel button."""
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(404, "No such job")
+    if job.status != "running":
+        raise HTTPException(400, f"Job {job_id} is not running (it is {job.status}).")
+    if not job_runner.request_stop(job_id):
+        job.status, job.error, job.ended_at = "stopped", job_runner.RESTART_NOTE, data_sync.now_ist()
+        db.commit()
+        return {"job_id": job_id, "stopping": False, "status": "stopped",
+                "note": "This job was not running in this app any more (left over from before a restart); it is closed now."}
+    return {"job_id": job_id, "stopping": True, "note": "Stops after the instruments already in progress."}
 
 
 @app.post("/api/alerts/test", tags=["system"])
@@ -867,12 +910,8 @@ async def alerts_test():
     return {"sent": True}
 
 
-@app.post("/api/rebuild/zones", tags=["scan"])
-async def scan_rebuild(db: Session = Depends(get_db)):
-    """Clear all zones, plans and rejections for the stock list and scan the stored candles again.
-    Use it after changing thresholds. Candles are kept; paper positions are kept."""
-    keys = universe(db)
-
+def rebuild_work(keys: list[str]):
+    """Job body: for each stock, clear its zones, plans and rejections and scan the stored candles again."""
     def clear(key: str):
         with SessionLocal() as own:
             scanner.clear_key(own, key)
@@ -884,7 +923,30 @@ async def scan_rebuild(db: Session = Depends(get_db)):
             with SessionLocal() as own:
                 status.mark(own, key, "ready")
         await jobs.each_instrument(keys, one, report, "instruments rebuilt")
-    return {"job_id": start_job("rebuild zones", work), "symbols": len(keys)}
+        with SessionLocal() as own:
+            settings_store.put(own, "zones_built_with", ZONE_BUILD)
+    return work
+
+
+async def rebuild_after_upgrade():
+    """Once after installing the body size order: every zone is found again with it, stock by stock.
+    Unlike a rules change this keeps pending paper orders and positions (a zone that is gone leaves its order
+    to the usual 'zone gone' handling)."""
+    with SessionLocal() as db:
+        keys = universe(db)
+    if not keys:
+        with SessionLocal() as db:
+            settings_store.put(db, "zones_built_with", ZONE_BUILD)
+        return
+    await run_job("rebuild zones", rebuild_work(keys))
+
+
+@app.post("/api/rebuild/zones", tags=["scan"])
+async def scan_rebuild(db: Session = Depends(get_db)):
+    """Clear all zones, plans and rejections for the stock list and scan the stored candles again.
+    Use it after changing thresholds. Candles are kept; paper positions are kept."""
+    keys = universe(db)
+    return {"job_id": start_job("rebuild zones", rebuild_work(keys)), "symbols": len(keys)}
 
 
 # ---------------------------------------------------------------- replay (2)

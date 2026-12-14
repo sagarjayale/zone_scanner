@@ -10,7 +10,7 @@ from app.engine.detect import BASE, LEG_DOWN, LEG_UP, NONE, classify, detect_at
 from app.engine.core import TimeframeEngine
 from app.engine.score import entry_kind, htf_score, ltf_score
 
-TH = dict(DEFAULTS, marking_rule="pdf", zone_history="all")      # these tests cover the course (PDF) marking
+TH = dict(DEFAULTS, marking_rule="pdf", zone_history="all", body_size_rule="off")   # the course (PDF) marking; body order has its own tests
 CANDLES = [  # open, high, low, close
     (540, 542, 518, 520), (520, 524, 514, 518), (518, 523, 515, 521), (521, 546, 520, 544), (544, 560, 542, 558),
     (558, 568, 555, 565), (565, 566, 548, 550), (550, 552, 528, 530), (530, 534, 519, 532),

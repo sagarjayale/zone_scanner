@@ -18,7 +18,7 @@ from ..models import Instrument, Rejection, SyncState
 from ..options import chain as options
 from ..sim import optionpaper, paper
 from . import scanpool
-from .runner import run_job
+from .runner import JobStopped, run_job, stop_requested
 
 log = logging.getLogger(__name__)
 
@@ -117,6 +117,8 @@ async def each_instrument(keys: list[str], one, report, label: str = "instrument
     async def guarded(key):
         nonlocal done
         async with gate:
+            if stop_requested():           # the job was asked to stop: the instruments not started are skipped
+                return
             try:
                 await one(key)
             except Exception as exc:
@@ -124,12 +126,16 @@ async def each_instrument(keys: list[str], one, report, label: str = "instrument
             done += 1
             report(f"{done} of {len(keys)} {label}" + (f", {len(errors)} failed" if errors else ""))
     await asyncio.gather(*(guarded(k) for k in keys))
+    if stop_requested():
+        report(f"stopped on request after {done} of {len(keys)} {label}")
+        raise JobStopped()
     if errors:
         raise RuntimeError(f"{len(errors)} of {len(keys)} failed. First: {errors[0]}")
 
 
 async def prepare(client, key: str, timeframes: list[str] | None = None, repair: bool = False, retry_if_late: bool = False,
-                  now: datetime | None = None, force: bool = True, download: bool = True, full: bool = False) -> None:
+                  now: datetime | None = None, force: bool = True, download: bool = True, full: bool = False,
+                  daily_from_5m: bool = False) -> None:
     """Take one instrument through download, scan and results, and mark it ready. An instrument that was ready
     before stays visible on the pages while it is being updated; a new one appears when this finishes."""
     def note(state: str, detail: str | None = None):
@@ -143,6 +149,11 @@ async def prepare(client, key: str, timeframes: list[str] | None = None, repair:
                 if retry_if_late and data_sync.needs_sync(d, key, now):
                     await asyncio.sleep(20)   # Upstox publishes an intraday candle a little after the bar ends
                     await data_sync.sync_symbol(d, client, key, timeframes, now=now)
+        if daily_from_5m:                     # end of day: today's daily candle from the 5-minute candles (official later)
+            def build():
+                with SessionLocal() as d:
+                    return data_sync.build_today_daily(d, key, now or data_sync.now_ist())
+            await asyncio.to_thread(build)
         note("scanning")
         await scanpool.scan(key, force, now)      # CPU work: in a worker process (MySQL) or a thread, never on the main loop
         note("ready")
@@ -153,9 +164,12 @@ async def prepare(client, key: str, timeframes: list[str] | None = None, repair:
 
 
 async def sync_and_scan(client, job_type: str, timeframes: list[str] | None = None, repair: bool = False,
-                        retry_if_late: bool = False, now: datetime | None = None, force: bool = True, smart: bool = False):
+                        retry_if_late: bool = False, now: datetime | None = None, force: bool = True, smart: bool = False,
+                        daily_from_5m: bool = False):
     """Sync every instrument in the stock list, scan it, then tell the pages.
-    force=False scans only the timeframes that received a new candle (the five-minute job)."""
+    force=False scans only the timeframes that received a new candle (the five-minute job).
+    daily_from_5m (the end-of-day job): today's daily candle is built from the 5-minute candles before the scan,
+    marked official close pending; the evening daily job replaces it with Upstox's daily candle."""
     paper_events: list[dict] = []
 
     async def work(db, report):
@@ -168,7 +182,7 @@ async def sync_and_scan(client, job_type: str, timeframes: list[str] | None = No
             report(f"smart sync: {len(keys)} active of {len(every)}")
 
         async def one(key: str):
-            await prepare(client, key, timeframes, repair, retry_if_late, now, force)
+            await prepare(client, key, timeframes, repair, retry_if_late, now, force, daily_from_5m=daily_from_5m)
 
             def candles_check():
                 with SessionLocal() as d:
@@ -390,7 +404,11 @@ def build(client) -> AsyncIOScheduler:
     sch.add_job(sync_and_scan, CronTrigger(day_of_week=days, hour=9, minute=0), args=[client, "catch-up"], id="catch-up")
     # one minute and fifteen seconds after each 5-minute bar ends, 09:21 to 15:31
     sch.add_job(bar_close, CronTrigger(day_of_week=days, hour="9-15", minute="1-59/5", second=15), args=[client], id="bar close")
-    sch.add_job(sync_and_scan, CronTrigger(day_of_week=days, hour=15, minute=40), args=[client, "end of day"], id="end of day")
+    sch.add_job(sync_and_scan, CronTrigger(day_of_week=days, hour=15, minute=40), args=[client, "end of day"],
+                kwargs={"daily_from_5m": True}, id="end of day")
+    # Upstox's official daily candles (closing auction price) replace the ones built at 15:40, then everything is rescanned.
+    sch.add_job(sync_and_scan, CronTrigger(day_of_week=days, hour=18, minute=30), args=[client, "evening daily candles"],
+                kwargs={"timeframes": ["1d"]}, id="evening daily")
     sch.add_job(location_recheck, CronTrigger(day_of_week=days, hour="9-15", minute="4-59/5", second=30), args=[client], id="location recheck")
     sch.add_job(option_snapshots, CronTrigger(day_of_week=days, hour="9-15", minute="3-59/5"), args=[client], id="options")
     sch.add_job(health, CronTrigger(day_of_week=days, hour=16, minute=0), args=[client], id="health")

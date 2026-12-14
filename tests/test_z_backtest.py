@@ -20,10 +20,10 @@ def check_common(t):
     assert t["stop"] == t["zone_distal"]
     if t["side"] == "demand":      # location beats trend: a buy is low on the curve, or in equilibrium with the ITF up
         assert t["stop"] < t["entry"] < t["target"]
-        assert t["curve"] in ("VERY LOW", "LOW") or (t["curve"] == "EQUILIBRIUM" and t["trend"] == "UP")
+        assert t["curve"] in ("VERY LOW", "LOW") or (t["curve"] in ("EQUILIBRIUM", "EXPANSION") and t["trend"] == "UP")
     else:
         assert t["stop"] > t["entry"] > t["target"]
-        assert t["curve"] in ("HIGH", "VERY HIGH") or (t["curve"] == "EQUILIBRIUM" and t["trend"] == "DOWN")
+        assert t["curve"] in ("HIGH", "VERY HIGH") or (t["curve"] in ("EQUILIBRIUM", "EXPANSION") and t["trend"] == "DOWN")
     if t["result"] == "win":
         assert abs(t["result_r"] - (2.0 - 2 * 0.0005 * t["entry"] / t["risk"])) < 0.02 and t["mfe_r"] >= 1.99
     if t["result"] == "loss":

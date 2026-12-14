@@ -39,6 +39,15 @@ function otherStatus(z) {
 }
 const testsText = (z) => (z.wick_tests ? `tested ${z.wick_tests === 1 ? "once" : z.wick_tests + " times"}` : "not tested yet") + (z.testing ? ", being tested now" : "");
 const lower = (s) => (s ? String(s).toLowerCase().replace(/_/g, " ") : "unknown");
+// The curve has no thirds in an expansion (only one HTF zone is left): say so, and where the price is against that zone.
+function curveText(r) {
+  if (!r || !["BULLISH_EXPANSION", "BEARISH_EXPANSION"].includes(r.market_state)) return lower(r && r.curve);
+  const z = r.market_state === "BULLISH_EXPANSION" ? r.demand_zone : r.supply_zone, side = r.market_state === "BULLISH_EXPANSION" ? "demand" : "supply";
+  if (!z || r.cmp == null) return `– (expansion: only a ${side} zone)`;
+  const lo = Math.min(z.proximal, z.distal), hi = Math.max(z.proximal, z.distal), p = Number(r.cmp);
+  const where = p >= lo && p <= hi ? "price is inside it" : side === "demand" ? (p > hi ? "price is above it" : "price is below it") : (p < lo ? "price is below it" : "price is above it");
+  return `– (expansion: only a ${side} zone, ${where})`;
+}
 
 async function api(path, options) {
   const res = await fetch(path, options);

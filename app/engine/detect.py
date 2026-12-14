@@ -9,6 +9,8 @@ Zone:             the candle before the base (any candle) is the leg-in, then 1 
                   candle between blocks, so a run of k base candles gives a base of the last k mod 7 candles (none when
                   k mod 7 is 0), and the candle before them is the leg-in.
 Lines:            body to wick from the base candles only: demand proximal = highest base body, distal = lowest base wick.
+Body size order (both markings, setting body_size_rule): strict = leg-out body > leg-in body > largest base body;
+                  soft = both legs bigger than the base and the leg-out at least 0.8 x the leg-in; off = not checked.
 An execution (LTF) zone also needs an exciting leg-in in the reversal direction; that is checked in gtf.ltf_ok.
 
 GTF course PDF:
@@ -94,6 +96,34 @@ def _pdf(i, j, base, o, h, l, c, kinds):
     return {"side": side, "pattern": pattern, "proximal": proximal, "distal": distal, "distal_from": distal_from}, None
 
 
+def body_order(i: int, j: int, base: list, o, c, th) -> str | None:
+    """Body size order of the three parts (setting body_size_rule; body = |close - open| in points):
+    strict: leg-out body > leg-in body > the largest base body (1st leg-out, 2nd leg-in, 3rd base);
+    soft:   leg-in body > largest base body, leg-out body > largest base body, and leg-out at least
+            body_soft_ratio (0.8) times the leg-in body.
+    off:    not checked (scanner.py and the GTF course judge each candle only by its own body share).
+    Returns why the zone fails, or None."""
+    rule = (th.get("body_size_rule") or "off")
+    if rule == "off" or not base:
+        return None
+    out_b, in_b = abs(float(c[i]) - float(o[i])), abs(float(c[j]) - float(o[j]))
+    base_b = max(abs(float(c[k]) - float(o[k])) for k in base)
+    if rule == "strict":
+        if not out_b > in_b:
+            return f"leg-out body {out_b:g} is not bigger than leg-in body {in_b:g}"
+        if not in_b > base_b:
+            return f"leg-in body {in_b:g} is not bigger than base body {base_b:g}"
+        return None
+    if not in_b > base_b:
+        return f"leg-in body {in_b:g} is not bigger than base body {base_b:g}"
+    if not out_b > base_b:
+        return f"leg-out body {out_b:g} is not bigger than base body {base_b:g}"
+    ratio = float(th.get("body_soft_ratio") or 0.8)
+    if out_b < ratio * in_b:
+        return f"leg-out body {out_b:g} is below {ratio:g} x leg-in body {in_b:g}"
+    return None
+
+
 def detect_at(i: int, o, h, l, c, kinds, th):
     """Check whether the closed candle i completes a zone as its leg-out.
     Returns (zone, reason): zone dict when valid; reason text when a candidate fails;
@@ -116,6 +146,9 @@ def detect_at(i: int, o, h, l, c, kinds, th):
         return None, "no candle before the base"
     base = list(range(j + 1, i))
     found, reason = (_pdf if pdf else _scanner)(i, j, base, o, h, l, c, kinds)
+    if reason:
+        return None, reason
+    reason = body_order(i, j, base, o, c, th)
     if reason:
         return None, reason
     demand = found["side"] == "demand"

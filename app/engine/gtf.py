@@ -1,5 +1,7 @@
 """GTF top-down logic: HTF zones give the location and the curve, the ITF gives the trend, and the LTF
 gives the execution zone. Pure functions on zone-like objects and arrays, shared by the live scan and the backtest."""
+from datetime import datetime
+
 import numpy as np
 
 from ..config import MODES
@@ -45,14 +47,31 @@ def curve(cmp: float, nd, ns) -> str:
     return "HIGH" if cmp < s else "VERY HIGH"
 
 
-def htf_trend(closes: np.ndarray, nd, ns) -> str:
-    """Zone breaches in the last 20 HTF closes: two or more above the supply is an uptrend,
-    two or more below the demand is a downtrend."""
+def _after(z, ts) -> np.ndarray | None:
+    """True for each candle that closed after zone z was formed (its leg-out candle); None when the times are unknown."""
+    made = getattr(z, "created_ts", None)
+    if ts is None or made is None:
+        return None
+    return np.array([t > made for t in ts], dtype=bool)
+
+
+def htf_trend(closes: np.ndarray, nd, ns, ts=None) -> str:
+    """Zone breaks in the last 20 HTF closes: two or more closes above the supply's distal line (its top), made after
+    that supply formed, is an uptrend; two or more below the demand's distal line (its bottom), after that demand
+    formed, is a downtrend. ts: the time of each close (same length as closes); closes from before a zone was formed
+    never count against it. Without ts every close counts (still beyond the distal line)."""
+    closes = np.asarray(closes, dtype=float)
     last = closes[-20:]
-    if ns is not None and int(np.sum(last > ns.proximal)) >= 2:
-        return "UPTREND"
-    if nd is not None and int(np.sum(last < nd.proximal)) >= 2:
-        return "DOWNTREND"
+    last_ts = None if ts is None else list(ts)[-20:]
+    for z, word, beyond in ((ns, "UPTREND", lambda x, line: x > line), (nd, "DOWNTREND", lambda x, line: x < line)):
+        if z is None:
+            continue
+        hit = beyond(last, float(z.distal))
+        after = _after(z, last_ts)
+        if after is not None and len(after) == len(hit):
+            hit = hit & after
+        if int(np.sum(hit)) >= 2:
+            return word
     return "SIDEWAYS"
 
 
@@ -119,28 +138,35 @@ def direction_filter(band: str, itf: str, rule: str = "location") -> str:
 
 
 def context(htf_zones: list, htf_closes: np.ndarray, itf_closes: np.ndarray, cmp: float, th: dict,
-            running: tuple[bool, bool] = (False, False)) -> dict:
+            running: tuple[bool, bool] = (False, False), htf_ts=None) -> dict:
     """Everything the HTF and ITF say at this price: market state, curve, both trends and the trade side.
     running (htf, itf): that timeframe's candle is still running at this price. With trend_running_candle on, the
     running candle counts in the trend with the price as its close: the last 19 closed HTF candles + the running one
-    for the HTF trend, and the closed ITF candles + the running one for the 50 SMA slope. Zones never see it."""
+    for the HTF trend, and the closed ITF candles + the running one for the 50 SMA slope. Zones never see it.
+    htf_ts: the time of each HTF close, so the HTF trend counts only closes made after each zone formed."""
+    if htf_ts is not None:
+        htf_ts = list(htf_ts)
+        if len(htf_ts) != len(htf_closes):
+            htf_ts = None
     if th.get("trend_running_candle"):
         if running[0] and len(htf_closes):
             htf_closes = np.append(np.asarray(htf_closes, dtype=float)[-19:], float(cmp))
+            if htf_ts is not None:          # the running candle is the newest: after every zone
+                htf_ts = htf_ts[-19:] + [datetime.max]
         if running[1] and len(itf_closes):
             itf_closes = np.append(np.asarray(itf_closes, dtype=float), float(cmp))
     nd, ns = nearest_zones(htf_zones, cmp, th)
     band = curve(cmp, nd, ns)
     rule = th.get("direction_rule") or "location"
-    h_trend = htf_trend(htf_closes, nd, ns) if len(htf_closes) else "SIDEWAYS"
+    h_trend = htf_trend(htf_closes, nd, ns, htf_ts) if len(htf_closes) else "SIDEWAYS"
     itf = itf_trend(itf_closes, th)
     if nd and ns:
         state, side = "NORMAL", direction_filter(band, itf["trend"], rule)
     elif nd:       # every supply above has been used up: price is expanding higher
-        state, band = "BULLISH_EXPANSION", "EQUILIBRIUM"
+        state, band = "BULLISH_EXPANSION", "EXPANSION"
         side = "BUY" if h_trend in ("UPTREND", "SIDEWAYS") and itf["trend"] == "UP" else "NONE"
     elif ns:
-        state, band = "BEARISH_EXPANSION", "EQUILIBRIUM"
+        state, band = "BEARISH_EXPANSION", "EXPANSION"
         side = "SELL" if h_trend in ("DOWNTREND", "SIDEWAYS") and itf["trend"] == "DOWN" else "NONE"
     else:
         state, side = "NO_ZONES", "NONE"

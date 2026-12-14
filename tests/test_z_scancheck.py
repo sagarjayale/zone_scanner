@@ -97,8 +97,13 @@ def test_checks_are_saved_listed_and_reopened():
 
 
 def test_candles_can_be_read_forward_from_a_date():
+    """Five-minute candles are kept for 180 days, so the start date is taken from the stored data, not fixed."""
     with TestClient(app) as c:
-        fwd = c.get(f"/api/candles/{KEY}", params={"tf": "5m", "start": "2026-06-10T00:00:00", "limit": 80, "first": True}).json()
-        assert len(fwd) == 80 and fwd[0]["ts"].startswith("2026-06-10 09:15") and fwd[-1]["ts"].startswith("2026-06-11")
-        last = c.get(f"/api/candles/{KEY}", params={"tf": "5m", "start": "2026-06-10T00:00:00", "limit": 80}).json()
+        newest = c.get(f"/api/candles/{KEY}", params={"tf": "5m", "limit": 2000}).json()
+        days = sorted({r["ts"][:10] for r in newest})
+        assert len(days) >= 3
+        day = days[-3]
+        fwd = c.get(f"/api/candles/{KEY}", params={"tf": "5m", "start": f"{day}T00:00:00", "limit": 80, "first": True}).json()
+        assert len(fwd) == 80 and fwd[0]["ts"].startswith(f"{day} 09:15") and fwd[-1]["ts"][:10] > day
+        last = c.get(f"/api/candles/{KEY}", params={"tf": "5m", "start": f"{day}T00:00:00", "limit": 80}).json()
         assert last[-1]["ts"] > fwd[-1]["ts"]                                               # without first, the newest are returned

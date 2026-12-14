@@ -74,15 +74,17 @@ def test_running_candle_counts_in_the_htf_and_itf_trends():
                         legout_body=0.8, legout_count=1, in_visit=False)
     s = SimpleNamespace(side="supply", proximal=1080.0, distal=1100.0, status="fresh", touches=0, score=7, base_count=1, has_gap=False,
                         legout_body=0.8, legout_count=1, in_visit=False)
-    htf = np.array([900.0] * 18 + [1085.0])                 # one close above the supply: not yet an uptrend
+    # Two old closes above the supply's distal line (1100), then 18 quiet ones: with 20 closed closes it is an uptrend.
+    # With the running candle counted, the newest 19 closed + the running one are read: the oldest break drops out.
+    htf = np.array([1105.0, 1106.0] + [900.0] * 18)
     itf = np.array([1000.0] * 60)                           # flat: sideways
     closed = gtf.context([d, s], htf, itf, 1090.0, th())
-    assert closed["htf_trend"] == "SIDEWAYS" and closed["itf_trend"] == "SIDEWAYS"
+    assert closed["htf_trend"] == "UPTREND" and closed["itf_trend"] == "SIDEWAYS"
     run = gtf.context([d, s], htf, itf, 1090.0, th(), (True, True))
-    assert run["htf_trend"] == "UPTREND"                    # the running month at 1090 is the second close above 1080
+    assert run["htf_trend"] == "SIDEWAYS"                   # only one break left in the 20 read
     assert run["itf_trend"] == "UP"                         # the running week at 1090 lifts the 50 SMA
     off = gtf.context([d, s], htf, itf, 1090.0, th(trend_running_candle=False), (True, True))
-    assert off["htf_trend"] == "SIDEWAYS" and off["itf_trend"] == "SIDEWAYS"
+    assert off["htf_trend"] == "UPTREND" and off["itf_trend"] == "SIDEWAYS"
 
 
 # ---- plans and results at the CMP --------------------------------------------------------------------------------

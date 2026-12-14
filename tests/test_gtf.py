@@ -40,8 +40,10 @@ def test_nearest_zones_and_curve_bands():
 def test_trends():
     nd, ns = gtf.nearest_zones(HTF, 530.0, TH)
     assert gtf.htf_trend(QUIET, nd, ns) == "SIDEWAYS"
-    assert gtf.htf_trend(np.array([550.0] * 18 + [625.0, 630.0]), nd, ns) == "UPTREND"       # two closes above the supply
-    assert gtf.htf_trend(np.array([550.0] * 18 + [495.0, 490.0]), nd, ns) == "DOWNTREND"
+    assert gtf.htf_trend(np.array([550.0] * 18 + [645.0, 650.0]), nd, ns) == "UPTREND"       # two closes above the supply's distal line
+    assert gtf.htf_trend(np.array([550.0] * 18 + [475.0, 470.0]), nd, ns) == "DOWNTREND"     # two below the demand's distal line
+    assert gtf.htf_trend(np.array([550.0] * 18 + [625.0, 630.0]), nd, ns) == "SIDEWAYS"      # inside the supply, not beyond it
+    assert gtf.htf_trend(np.array([550.0] * 18 + [495.0, 490.0]), nd, ns) == "SIDEWAYS"
     assert gtf.itf_trend(UP)["trend"] == "UP" and gtf.itf_trend(DOWN)["trend"] == "DOWN" and gtf.itf_trend(FLAT)["trend"] == "SIDEWAYS"
     assert gtf.itf_trend(np.linspace(400, 560, 30))["trend"] == "UP" and "23 SMA" in gtf.itf_trend(np.linspace(400, 560, 30))["reason"]
     assert gtf.itf_trend(np.linspace(400, 560, 10))["trend"] == "UP" and gtf.itf_trend(np.array([1.0, 2.0]))["trend"] == "SIDEWAYS"
@@ -89,7 +91,7 @@ def test_context_normal_and_expansion():
     assert gtf.context(HTF, QUIET, UP, 600.0, TH)["side"] == "SELL"              # high on the curve sells even with the ITF up
     only_demand = [z for z in HTF if z.side == "demand"]
     ctx = gtf.context(only_demand, QUIET, UP, 530.0, TH)        # no supply left above: bullish expansion
-    assert (ctx["market_state"], ctx["curve"], ctx["side"]) == ("BULLISH_EXPANSION", "EQUILIBRIUM", "BUY")
+    assert (ctx["market_state"], ctx["curve"], ctx["side"]) == ("BULLISH_EXPANSION", "EXPANSION", "BUY")   # no thirds: one zone
     assert gtf.context(only_demand, QUIET, DOWN, 530.0, TH)["side"] == "NONE"
     only_supply = [z for z in HTF if z.side == "supply"]
     assert gtf.context(only_supply, QUIET, DOWN, 530.0, TH)["market_state"] == "BEARISH_EXPANSION"

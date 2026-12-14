@@ -126,7 +126,7 @@ function render() {
     const tr = el("tr", { class: "setup", onclick: () => { state.open = state.open === r.instrument_key ? null : r.instrument_key; render(); } },
       el("td", {}, r.symbol, el("span", { class: "sub" + (stale ? " stale" : "") }, price == null ? "no price" : fmtPrice(price))),
       zoneCell(r.demand_zone, r.htf), zoneCell(r.supply_zone, r.htf),
-      el("td", {}, lower(r.curve), el("span", { class: "sub" }, r.market_state && r.market_state !== "NORMAL" ? lower(r.market_state) : `HTF ${lower(r.htf_trend)}`)),
+      el("td", {}, curveText(r), el("span", { class: "sub" }, r.market_state && r.market_state !== "NORMAL" ? lower(r.market_state) : `HTF ${lower(r.htf_trend)}`)),
       el("td", {}, lower(r.itf_trend), el("span", { class: "sub" }, TF_LABEL[r.itf] + (curveDecides(r) ? ", not used: the curve decides" : ""))),
       zoneCell(r.ltf_zone, r.ltf),
       el("td", {}, r.ltf_zone ? el("span", { class: "tag " + (STATE_CLASS[live.key] || "fresh") }, STATE_TEXT[live.key] || "") : "", el("span", { class: "sub" }, r.ltf_zone ? live.note : "")),

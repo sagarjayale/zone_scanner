@@ -36,7 +36,7 @@ def test_result_has_every_part_of_the_pipeline():
         assert touching["zone_state"] == "TOUCHING_NOW" and touching["signal"]["primary_entry"] == "TYPE_1" and touching["signal"]["waiting"] is False
         assert (touching["signal"]["entry"], touching["signal"]["stoploss"], touching["signal"]["target"]) == (560.0, 565.0, 550.0)
         far = result.build(db, GKEY, "DAILY", cmp=450.0)        # below the day demand: only supply is left, a bearish expansion
-        assert (far["market_state"], far["demand_zone"], far["curve"], far["signal"]["signal"]) == ("BEARISH_EXPANSION", None, "EQUILIBRIUM", "SELL")
+        assert (far["market_state"], far["demand_zone"], far["curve"], far["signal"]["signal"]) == ("BEARISH_EXPANSION", None, "EXPANSION", "SELL")
         assert r["direction_rule"] == "location"
         low = result.build(db, GKEY, "DAILY", cmp=526.0)        # low on the curve buys although the 1 hr ITF is down
         assert (low["curve"], low["itf_trend"], low["trade_side"], low["ltf_zone"]["proximal"]) == ("LOW", "DOWN", "BUY", 521.0)

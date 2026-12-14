@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import settings_store
 from ..config import DERIVED, FETCHED, SESSION_CLOSE, SESSION_OPEN, TF_MINUTES
-from ..models import Candle, Rejection, SyncState, TradePlan, Zone, ZoneEvent
+from ..models import Candle, Rejection, Setting, SyncState, TradePlan, Zone, ZoneEvent
 from .resample import resample_daily, resample_intraday
 
 _locks: dict[str, asyncio.Lock] = {}
@@ -120,6 +120,53 @@ def _rebuild_derived(db: Session, key: str, src_tf: str, since: date, now: datet
         st.candles = count_candles(db, key, dtf)
 
 
+PROVISIONAL = "daily_provisional:"   # setting per instrument: the day whose daily candle was built from 5-minute candles
+
+
+def provisional_day(db: Session, key: str) -> date | None:
+    """The day whose stored daily candle was built here from 5-minute candles (official close pending), or None."""
+    v = settings_store.get(db, PROVISIONAL + key)
+    try:
+        return date.fromisoformat(v) if v else None
+    except (TypeError, ValueError):
+        return None
+
+
+def clear_provisional(db: Session, key: str) -> None:
+    row = db.get(Setting, PROVISIONAL + key)
+    if row is not None:
+        db.delete(row)
+
+
+def build_today_daily(db: Session, key: str, now: datetime) -> dict | None:
+    """After the close: today's daily candle built from today's 5-minute candles, so the daily (and weekly, monthly...)
+    zones and trends see today the same evening. Upstox publishes the official daily candle later; the evening
+    sync replaces this one (the official close is the closing auction price, so it can differ a little from the
+    last 5-minute close). Nothing is built on a weekend, before 15:30, without 5-minute candles of today, or when
+    the official daily candle of today is already stored. Returns what was built, or None."""
+    day = now.date()
+    if day.weekday() >= 5 or now.time() < SESSION_CLOSE:
+        return None
+    st = get_state(db, key, "1d")
+    if st.last_candle_ts is not None and st.last_candle_ts.date() >= day and provisional_day(db, key) != day:
+        return None                                   # the official candle is already here
+    five = load_candles(db, key, "5m", since=datetime.combine(day, SESSION_OPEN), until=datetime.combine(day, SESSION_CLOSE))
+    if five.empty:
+        return None
+    oi = five["oi"].dropna()
+    row = {"ts": datetime.combine(day, datetime.min.time()), "open": float(five["open"].iloc[0]), "high": float(five["high"].max()),
+           "low": float(five["low"].min()), "close": float(five["close"].iloc[-1]),
+           "volume": float(five["volume"].fillna(0).sum()), "oi": float(oi.iloc[-1]) if len(oi) else 0.0}
+    upsert_candles(db, key, "1d", [row])
+    settings_store.put(db, PROVISIONAL + key, day.isoformat())
+    st = get_state(db, key, "1d")
+    st.last_candle_ts = db.scalar(select(func.max(Candle.ts)).where(Candle.instrument_key == key, Candle.timeframe == "1d"))
+    st.candles = count_candles(db, key, "1d")
+    _rebuild_derived(db, key, "1d", day, now)
+    db.commit()
+    return {**row, "bars": len(five)}
+
+
 def reset_symbol(db: Session, key: str) -> None:
     """Remove everything stored for one instrument. Used when Upstox has adjusted its price
     history (split or bonus): old candles and the zones built on them no longer match."""
@@ -135,7 +182,11 @@ def _store(db: Session, key: str, tf: str, cfg: dict, rows: list[dict], first_ti
     """Write one fetched timeframe: candles, marker, gap count and the timeframes built from it.
     Returns the number of candles written, or None when the stored daily history no longer matches Upstox."""
     st = get_state(db, key, tf)
-    if tf == "1d" and not first_time:
+    provisional = tf == "1d" and provisional_day(db, key)
+    if provisional and any(r["ts"].date() == provisional for r in rows):
+        clear_provisional(db, key)        # the official daily candle replaces the one built from 5-minute candles
+    if tf == "1d" and not first_time and not (provisional and st.last_candle_ts and st.last_candle_ts.date() == provisional):
+        # (a daily candle built from 5-minute candles differs from the official close: never read that as a split)
         stored = db.get(Candle, (key, "1d", st.last_candle_ts))
         again = next((r for r in rows if r["ts"] == st.last_candle_ts), None)
         if stored and again and stored.close and abs(again["close"] - stored.close) / stored.close > SPLIT_TOLERANCE:

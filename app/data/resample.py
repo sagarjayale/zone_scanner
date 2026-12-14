@@ -29,7 +29,7 @@ def resample_intraday(df: pd.DataFrame, minutes: int, now: datetime) -> pd.DataF
 def _period_start(ts: pd.Series, tf: str, fiscal: bool) -> pd.Series:
     day = ts.dt.normalize()
     if tf == "1w":
-        return day - pd.to_timedelta(ts.dt.weekday, unit="D")
+        return day - pd.to_timedelta(ts.dt.day_of_week, unit="D")
     if tf == "1mo":
         return day.dt.to_period("M").dt.to_timestamp()
     if tf == "3mo":

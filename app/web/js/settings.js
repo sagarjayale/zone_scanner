@@ -113,9 +113,22 @@ async function saveRules() {
 async function loadJobs() {
   const body = $("jobs"); body.replaceChildren();
   const jobs = await api("/api/jobs");
-  if (!jobs.length) body.append(el("tr", {}, el("td", { colspan: "5" }, "No jobs have run yet.")));
-  for (const j of jobs) body.append(el("tr", {}, el("td", {}, j.type), el("td", {}, stamp(j.started_at)), el("td", {}, stamp(j.ended_at)),
-    el("td", { class: j.status === "failed" ? "loss" : "" }, j.status), el("td", { style: "white-space:normal" }, j.error || j.progress || "")));
+  if (!jobs.length) body.append(el("tr", {}, el("td", { colspan: "6" }, "No jobs have run yet.")));
+  for (const j of jobs) {
+    let action = "";
+    if (j.status === "running") {
+      action = el("button", { class: "btn small", type: "button" }, j.stopping ? "Stopping…" : "Stop");
+      if (j.stopping) action.disabled = true;
+      action.onclick = async () => {
+        if (!confirm(`Stop job ${j.id} (${j.type})? It finishes the stocks already in progress and starts no more. What was done is kept.`)) return;
+        action.disabled = true; action.textContent = "Stopping…";
+        try { const r = await post(`/api/jobs/${j.id}/stop`); say(r.note || "Stopping."); } catch (e) { say(e.message, true); }
+        setTimeout(loadJobs, 1500);
+      };
+    }
+    body.append(el("tr", {}, el("td", {}, `#${j.id} ${j.type}`), el("td", {}, stamp(j.started_at)), el("td", {}, stamp(j.ended_at)),
+      el("td", { class: j.status === "failed" ? "loss" : "" }, j.status), el("td", { style: "white-space:normal" }, j.error || j.progress || ""), el("td", {}, action)));
+  }
 }
 async function loadRejections() {
   const body = $("rejections"); body.replaceChildren();
@@ -125,7 +138,7 @@ async function loadRejections() {
 }
 async function follow(jobId, label) {
   for (;;) { const j = await api(`/api/jobs/${jobId}`); if (j.status === "running") { say(`${label}: ${j.progress || "starting"}`); await new Promise((r) => setTimeout(r, 1500)); continue; }
-    say(j.status === "failed" ? `${label} failed. ${j.error}` : `${label} finished. ${j.progress || ""}`, j.status === "failed"); loadJobs(); return; }
+    say(j.status === "failed" ? `${label} failed. ${j.error}` : j.status === "stopped" ? `${label} stopped. ${j.progress || ""}` : `${label} finished. ${j.progress || ""}`, j.status === "failed"); loadJobs(); return; }
 }
 
 function renderModes() {
@@ -145,6 +158,8 @@ function fill() {
   $("trend_running_candle").value = S.trend_running_candle === false ? "off" : "on";
   $("entry_23").value = S.entry_23 === "TYPE_2" ? "TYPE_2" : "TYPE_3";
   $("marking_rule").value = S.marking_rule === "pdf" ? "pdf" : "scanner";
+  $("body_size_rule").value = ["strict", "soft", "off"].includes(S.body_size_rule) ? S.body_size_rule : "strict";
+  $("body_soft_ratio").value = S.body_soft_ratio ?? 0.8;
   $("zone_history").value = S.zone_history === "all" ? "all" : "scanner";
   $("htf_zone_pick").value = S.htf_zone_pick === "any" ? "any" : "fresh";
   $("ltf_min_bases").value = S.ltf_min_bases ?? 0; $("ltf_max_bases").value = S.ltf_max_bases ?? 0;
@@ -185,7 +200,8 @@ $("rule-save").onclick = async () => {
 $("marking-save").onclick = async () => {
   if (!confirm("Save the zone marking and history, and find every zone again with them? Candles and paper trades are kept; pending paper orders are cancelled if their zone is gone.")) return;
   try {
-    S = await put({ marking_rule: $("marking_rule").value, zone_history: $("zone_history").value, htf_zone_pick: $("htf_zone_pick").value }); fill();
+    S = await put({ marking_rule: $("marking_rule").value, zone_history: $("zone_history").value, htf_zone_pick: $("htf_zone_pick").value,
+      body_size_rule: $("body_size_rule").value, body_soft_ratio: Number($("body_soft_ratio").value) || 0.8 }); fill();
     follow((await post("/api/rebuild/zones")).job_id, "Rebuild");
   } catch (e) { say(e.message, true); }
 };
